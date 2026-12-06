@@ -1,0 +1,358 @@
+/* StudyOS Diagonal Curtain Auth Card — Adapted to StudyOS Dark Navy & Violet/Blue Theme */
+
+.studyos-auth-shell {
+  --auth-surface: #111827;
+  --auth-violet-deep: #1e1b4b;
+  --auth-violet-mid: #4c1d95;
+  --auth-violet-bright: #7c3aed;
+  --auth-violet-soft: #a78bfa;
+  --auth-blue-soft: #60a5fa;
+  --auth-ink: #f9fafb;
+  --auth-secondary: #9ca3af;
+  --auth-muted: #6b7280;
+  --auth-ease: cubic-bezier(0.77, 0, 0.175, 1);
+
+  width: 100%;
+  max-width: 780px;
+  padding: 1.5px;
+  border-radius: 22px;
+  background: linear-gradient(
+    135deg,
+    rgba(124, 58, 237, 0.8),
+    rgba(59, 130, 246, 0.45) 45%,
+    rgba(31, 41, 55, 0.7)
+  );
+  box-shadow: 0 24px 56px -20px rgba(0, 0, 0, 0.75);
+}
+
+.studyos-auth-card {
+  position: relative;
+  width: 100%;
+  height: 520px;
+  background: var(--auth-surface);
+  border-radius: 20.5px;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* Diagonal Curtains: Cover-Then-Reveal Sequence */
+.studyos-curved-shape,
+.studyos-curved-shape2 {
+  position: absolute;
+  width: 920px;
+  pointer-events: none;
+}
+
+.studyos-curved-shape {
+  right: -10px;
+  top: -10px;
+  height: 680px;
+  background: linear-gradient(
+    135deg,
+    var(--auth-violet-deep),
+    var(--auth-violet-mid) 55%,
+    #312e81
+  );
+  border-bottom: 1.5px solid rgba(167, 139, 250, 0.55);
+  transform-origin: bottom right;
+  transform: rotate(10deg) skewY(40deg);
+  transition: transform 0.9s var(--auth-ease) 0.3s;
+  z-index: 2;
+}
+
+.studyos-auth-card.active .studyos-curved-shape {
+  transform: rotate(0deg) skewY(0deg);
+  transition-delay: 0.1s;
+}
+
+.studyos-curved-shape2 {
+  left: 185px;
+  top: 100%;
+  height: 740px;
+  background: var(--auth-surface);
+  border-top: 1.5px solid transparent;
+  transform-origin: bottom left;
+  transform: rotate(0deg) skewY(0deg);
+  transition:
+    transform 0.9s var(--auth-ease) 0.1s,
+    border-color 0.3s ease;
+  z-index: 3;
+}
+
+.studyos-auth-card.active .studyos-curved-shape2 {
+  border-top-color: rgba(167, 139, 250, 0.55);
+  transform: rotate(-11deg) skewY(-41deg);
+  transition-delay: 0.35s;
+}
+
+/* Form Boxes & Info Panels */
+.studyos-form-box,
+.studyos-info-content {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  transition:
+    opacity 0.45s ease,
+    transform 0.55s var(--auth-ease);
+}
+
+.studyos-form-box {
+  width: 50%;
+  z-index: 5;
+}
+
+.studyos-form-box.login {
+  left: 0;
+  padding: 0 44px 0 40px;
+  transition-delay: 0.35s;
+}
+
+.studyos-auth-card.active .studyos-form-box.login {
+  opacity: 0;
+  transform: translateX(-32px);
+  pointer-events: none;
+  transition-delay: 0s;
+}
+
+.studyos-form-box.register {
+  right: 0;
+  padding: 0 40px 0 32px;
+  opacity: 0;
+  transform: translateX(32px);
+  pointer-events: none;
+}
+
+.studyos-auth-card.active .studyos-form-box.register {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+  transition-delay: 0.35s;
+}
+
+.studyos-form-title {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--auth-ink);
+  margin-bottom: 6px;
+}
+
+/* Floating Underline Inputs */
+.studyos-input-box {
+  position: relative;
+  height: 46px;
+  margin-top: 12px;
+}
+
+.studyos-input-box input {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  border-bottom: 1.5px solid #2d3748;
+  padding: 15px 2px 3px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--auth-ink);
+  transition: border-color 0.3s ease;
+}
+
+.studyos-input-box input:focus,
+.studyos-input-box input:not(:placeholder-shown) {
+  border-bottom-color: var(--auth-violet-soft);
+}
+
+.studyos-input-box label {
+  position: absolute;
+  top: 56%;
+  left: 0;
+  transform: translateY(-50%);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--auth-muted);
+  pointer-events: none;
+  transition:
+    top 0.25s ease,
+    font-size 0.25s ease,
+    color 0.25s ease;
+}
+
+.studyos-input-box input:focus ~ label,
+.studyos-input-box input:not(:placeholder-shown) ~ label {
+  top: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--auth-violet-soft);
+}
+
+/* Gradient Submit Button */
+.studyos-btn-submit {
+  width: 100%;
+  height: 42px;
+  margin-top: 20px;
+  border: 1px solid rgba(167, 139, 250, 0.45);
+  border-radius: 10px;
+  background: linear-gradient(135deg, #5b21b6, #7c3aed 60%, #4f46e5);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition:
+    transform 0.2s ease,
+    border-color 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.studyos-btn-submit:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: #c4b5fd;
+}
+
+.studyos-btn-submit:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.studyos-switch-row {
+  margin-top: 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--auth-secondary);
+}
+
+.studyos-switch-btn {
+  background: none;
+  border: none;
+  margin-left: 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--auth-violet-soft);
+  cursor: pointer;
+}
+
+.studyos-switch-btn:hover {
+  color: #c4b5fd;
+  text-decoration: underline;
+}
+
+.studyos-switch-btn:focus-visible,
+.studyos-btn-submit:focus-visible {
+  outline: 2px solid var(--auth-violet-soft);
+  outline-offset: 2px;
+}
+
+/* Curtain Info Content */
+.studyos-info-content {
+  width: 44%;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.studyos-info-content.login {
+  right: 0;
+  text-align: right;
+  align-items: flex-end;
+  padding: 0 36px 88px 64px;
+  transition-delay: 0.35s;
+}
+
+.studyos-auth-card.active .studyos-info-content.login {
+  opacity: 0;
+  transform: translateX(32px);
+  transition-delay: 0s;
+}
+
+.studyos-info-content.register {
+  left: 0;
+  text-align: left;
+  align-items: flex-start;
+  padding: 0 64px 88px 36px;
+  opacity: 0;
+  transform: translateX(-32px);
+}
+
+.studyos-auth-card.active .studyos-info-content.register {
+  opacity: 1;
+  transform: translateX(0);
+  transition-delay: 0.35s;
+}
+
+.studyos-accent-heading {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.12;
+  background: linear-gradient(135deg, #f9fafb, #c4b5fd 55%, #60a5fa);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 10px;
+}
+
+.studyos-accent-heading em {
+  font-style: italic;
+  font-weight: 600;
+}
+
+.studyos-info-copy {
+  font-size: 13px;
+  line-height: 1.6;
+  color: rgba(249, 250, 251, 0.85);
+  max-width: 215px;
+}
+
+/* Mobile Responsive Collapse */
+@media (max-width: 720px) {
+  .studyos-auth-card {
+    height: auto;
+    min-height: 460px;
+  }
+
+  .studyos-curved-shape,
+  .studyos-curved-shape2,
+  .studyos-info-content {
+    display: none;
+  }
+
+  .studyos-form-box {
+    width: 100%;
+    padding: 36px 24px 30px !important;
+    transition-delay: 0s !important;
+  }
+
+  .studyos-form-box.login {
+    position: relative;
+    height: auto;
+  }
+
+  .studyos-auth-card.active .studyos-form-box.login,
+  .studyos-form-box.register {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+
+  .studyos-auth-card.active .studyos-form-box.register {
+    position: relative;
+    height: auto;
+    visibility: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studyos-curved-shape,
+  .studyos-curved-shape2,
+  .studyos-form-box,
+  .studyos-info-content {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+}

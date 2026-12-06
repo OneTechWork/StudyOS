@@ -1,0 +1,284 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { createClient } from "@/lib/supabase/server";
+import type { TaskPriority, TaskStatus } from "@/types";
+
+export interface TaskMutationInput {
+  title: string;
+  subjectId: string | null;
+  description: string;
+  dueDate: string | null;
+  priority: TaskPriority;
+  status?: TaskStatus;
+}
+
+export interface ActionResult {
+  success: boolean;
+  error?: string;
+}
+
+const ALLOWED_PRIORITIES: ReadonlySet<TaskPriority> = new Set([
+  "low",
+  "medium",
+  "high",
+]);
+
+const ALLOWED_STATUSES: ReadonlySet<TaskStatus> = new Set([
+  "pending",
+  "completed",
+]);
+
+const DATE_ISO_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function validateTaskInput(input: TaskMutationInput): {
+  valid: boolean;
+  error?: string;
+  sanitized?: {
+    title: string;
+    subject_id: string | null;
+    description: string | null;
+    due_date: string | null;
+    priority: TaskPriority;
+    status: TaskStatus;
+  };
+} {
+  const title = input.title.trim();
+  if (title.length < 2 || title.length > 140) {
+    return {
+      valid: false,
+      error: "Task title must be between 2 and 140 characters.",
+    };
+  }
+
+  const subjectId =
+    input.subjectId && input.subjectId.trim().length > 0
+      ? input.subjectId.trim()
+      : null;
+
+  const description = input.description.trim();
+  if (description.length > 1000) {
+    return {
+      valid: false,
+      error: "Description cannot exceed 1000 characters.",
+    };
+  }
+
+  const rawDueDate = input.dueDate ? input.dueDate.trim() : "";
+  if (rawDueDate.length > 0 && !DATE_ISO_REGEX.test(rawDueDate)) {
+    return {
+      valid: false,
+      error: "Please choose a valid due date.",
+    };
+  }
+
+  const priority: TaskPriority = ALLOWED_PRIORITIES.has(input.priority)
+    ? input.priority
+    : "medium";
+
+  const status: TaskStatus =
+    input.status && ALLOWED_STATUSES.has(input.status)
+      ? input.status
+      : "pending";
+
+  return {
+    valid: true,
+    sanitized: {
+      title,
+      subject_id: subjectId,
+      description: description.length > 0 ? description : null,
+      due_date: rawDueDate.length > 0 ? rawDueDate : null,
+      priority,
+      status,
+    },
+  };
+}
+
+export async function createTaskAction(
+  input: TaskMutationInput,
+): Promise<ActionResult> {
+  const validation = validateTaskInput(input);
+  if (!validation.valid || !validation.sanitized) {
+    return { success: false, error: validation.error };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      success: false,
+      error: "Your session has expired. Please sign in again.",
+    };
+  }
+
+  if (validation.sanitized.subject_id) {
+    const { data: ownedSubject } = await supabase
+      .from("subjects")
+      .select("id")
+      .eq("id", validation.sanitized.subject_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (!ownedSubject) {
+      return {
+        success: false,
+        error: "Selected subject was not found in your account.",
+      };
+    }
+  }
+
+  const { error } = await supabase.from("tasks").insert({
+    user_id: user.id,
+    ...validation.sanitized,
+  });
+
+  if (error) {
+    return {
+      success: false,
+      error: "Unable to create task. Please try again.",
+    };
+  }
+
+  revalidatePath("/tasks");
+  revalidatePath("/dashboard");
+  return { success: true };
+}
+
+export async function updateTaskAction(
+  taskId: string,
+  input: TaskMutationInput,
+): Promise<ActionResult> {
+  if (!taskId) {
+    return { success: false, error: "Invalid task identifier." };
+  }
+
+  const validation = validateTaskInput(input);
+  if (!validation.valid || !validation.sanitized) {
+    return { success: false, error: validation.error };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      success: false,
+      error: "Your session has expired. Please sign in again.",
+    };
+  }
+
+  if (validation.sanitized.subject_id) {
+    const { data: ownedSubject } = await supabase
+      .from("subjects")
+      .select("id")
+      .eq("id", validation.sanitized.subject_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (!ownedSubject) {
+      return {
+        success: false,
+        error: "Selected subject was not found in your account.",
+      };
+    }
+  }
+
+  const { error } = await supabase
+    .from("tasks")
+    .update(validation.sanitized)
+    .eq("id", taskId)
+    .eq("user_id", user.id);
+
+  if (error) {
+    return {
+      success: false,
+      error: "Unable to update task. Please try again.",
+    };
+  }
+
+  revalidatePath("/tasks");
+  revalidatePath("/dashboard");
+  return { success: true };
+}
+
+export async function toggleTaskStatusAction(
+  taskId: string,
+  nextStatus: TaskStatus,
+): Promise<ActionResult> {
+  if (!taskId || !ALLOWED_STATUSES.has(nextStatus)) {
+    return { success: false, error: "Invalid task status update." };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      success: false,
+      error: "Your session has expired. Please sign in again.",
+    };
+  }
+
+  const { error } = await supabase
+    .from("tasks")
+    .update({ status: nextStatus })
+    .eq("id", taskId)
+    .eq("user_id", user.id);
+
+  if (error) {
+    return {
+      success: false,
+      error: "Unable to update task status. Please try again.",
+    };
+  }
+
+  revalidatePath("/tasks");
+  revalidatePath("/dashboard");
+  return { success: true };
+}
+
+export async function deleteTaskAction(taskId: string): Promise<ActionResult> {
+  if (!taskId) {
+    return { success: false, error: "Invalid task identifier." };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      success: false,
+      error: "Your session has expired. Please sign in again.",
+    };
+  }
+
+  const { error } = await supabase
+    .from("tasks")
+    .delete()
+    .eq("id", taskId)
+    .eq("user_id", user.id);
+
+  if (error) {
+    return {
+      success: false,
+      error: "Unable to delete task. Please try again.",
+    };
+  }
+
+  revalidatePath("/tasks");
+  revalidatePath("/dashboard");
+  return { success: true };
+}
