@@ -322,7 +322,7 @@ export function StudyVaultManager({
 
   const handleStartFlashcards = () => {
     if (filteredItems.length === 0) {
-      showToast("Add at least 1 card to start flashcard practice.", "info");
+      showToast("Add at least 1 card to start flashcard practice.", "error");
       return;
     }
     setCardIndex(0);
