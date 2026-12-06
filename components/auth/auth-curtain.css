@@ -1,28 +1,30 @@
-/* StudyOS Diagonal Curtain Auth Card — Adapted to StudyOS Dark Navy & Violet/Blue Theme */
+/* StudyOS Frosted Glass Auth Card — Desktop Curtain + Clean Mobile App UI */
 
 .studyos-auth-shell {
-  --auth-surface: #111827;
-  --auth-violet-deep: #1e1b4b;
-  --auth-violet-mid: #4c1d95;
-  --auth-violet-bright: #7c3aed;
+  --auth-surface: rgba(12, 16, 32, 0.84);
+  --auth-violet-deep: rgba(30, 27, 75, 0.96);
+  --auth-violet-mid: rgba(91, 33, 182, 0.94);
   --auth-violet-soft: #a78bfa;
-  --auth-blue-soft: #60a5fa;
-  --auth-ink: #f9fafb;
-  --auth-secondary: #9ca3af;
-  --auth-muted: #6b7280;
+  --auth-violet-glow: #c4b5fd;
+  --auth-ink: #f8fafc;
+  --auth-secondary: #94a3b8;
+  --auth-muted: #64748b;
   --auth-ease: cubic-bezier(0.77, 0, 0.175, 1);
 
+  position: relative;
   width: 100%;
   max-width: 780px;
   padding: 1.5px;
-  border-radius: 22px;
+  border-radius: 24px;
   background: linear-gradient(
     135deg,
-    rgba(124, 58, 237, 0.8),
-    rgba(59, 130, 246, 0.45) 45%,
-    rgba(31, 41, 55, 0.7)
+    rgba(167, 139, 250, 0.85),
+    rgba(124, 58, 237, 0.45) 50%,
+    rgba(255, 255, 255, 0.14)
   );
-  box-shadow: 0 24px 56px -20px rgba(0, 0, 0, 0.75);
+  box-shadow:
+    0 32px 72px -16px rgba(0, 0, 0, 0.88),
+    0 0 65px -12px rgba(124, 58, 237, 0.42);
 }
 
 .studyos-auth-card {
@@ -30,12 +32,14 @@
   width: 100%;
   height: 520px;
   background: var(--auth-surface);
-  border-radius: 20.5px;
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border-radius: 22.5px;
   overflow: hidden;
   isolation: isolate;
 }
 
-/* Diagonal Curtains: Cover-Then-Reveal Sequence */
+/* Desktop Diagonal Curtains */
 .studyos-curved-shape,
 .studyos-curved-shape2 {
   position: absolute;
@@ -50,10 +54,10 @@
   background: linear-gradient(
     135deg,
     var(--auth-violet-deep),
-    var(--auth-violet-mid) 55%,
-    #312e81
+    var(--auth-violet-mid) 52%,
+    rgba(19, 17, 46, 0.98)
   );
-  border-bottom: 1.5px solid rgba(167, 139, 250, 0.55);
+  border-bottom: 1.5px solid rgba(196, 181, 253, 0.55);
   transform-origin: bottom right;
   transform: rotate(10deg) skewY(40deg);
   transition: transform 0.9s var(--auth-ease) 0.3s;
@@ -69,7 +73,7 @@
   left: 185px;
   top: 100%;
   height: 740px;
-  background: var(--auth-surface);
+  background: #0c1020;
   border-top: 1.5px solid transparent;
   transform-origin: bottom left;
   transform: rotate(0deg) skewY(0deg);
@@ -80,7 +84,7 @@
 }
 
 .studyos-auth-card.active .studyos-curved-shape2 {
-  border-top-color: rgba(167, 139, 250, 0.55);
+  border-top-color: rgba(167, 139, 250, 0.5);
   transform: rotate(-11deg) skewY(-41deg);
   transition-delay: 0.35s;
 }
@@ -137,13 +141,13 @@
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--auth-ink);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
-/* Floating Underline Inputs */
+/* Floating Underline Inputs — Pure Violet Theme */
 .studyos-input-box {
   position: relative;
-  height: 46px;
+  height: 48px;
   margin-top: 12px;
 }
 
@@ -153,12 +157,21 @@
   background: transparent;
   border: none;
   outline: none;
-  border-bottom: 1.5px solid #2d3748;
-  padding: 15px 2px 3px;
+  border-bottom: 1.5px solid rgba(167, 139, 250, 0.25);
+  padding: 16px 4px 4px;
   font-size: 13.5px;
   font-weight: 500;
   color: var(--auth-ink);
   transition: border-color 0.3s ease;
+}
+
+.studyos-input-box input:-webkit-autofill,
+.studyos-input-box input:-webkit-autofill:hover,
+.studyos-input-box input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #f8fafc;
+  -webkit-box-shadow: 0 0 0 1000px #0c1020 inset;
+  box-shadow: 0 0 0 1000px #0c1020 inset;
+  transition: background-color 5000s ease-in-out 0s;
 }
 
 .studyos-input-box input:focus,
@@ -169,7 +182,7 @@
 .studyos-input-box label {
   position: absolute;
   top: 56%;
-  left: 0;
+  left: 2px;
   transform: translateY(-50%);
   font-size: 13px;
   font-weight: 500;
@@ -183,29 +196,32 @@
 
 .studyos-input-box input:focus ~ label,
 .studyos-input-box input:not(:placeholder-shown) ~ label {
-  top: 4px;
+  top: 5px;
   font-size: 10.5px;
   font-weight: 600;
-  color: var(--auth-violet-soft);
+  color: var(--auth-violet-glow);
 }
 
-/* Gradient Submit Button */
+/* Glowing StudyOS Submit Button */
 .studyos-btn-submit {
   width: 100%;
-  height: 42px;
-  margin-top: 20px;
-  border: 1px solid rgba(167, 139, 250, 0.45);
-  border-radius: 10px;
-  background: linear-gradient(135deg, #5b21b6, #7c3aed 60%, #4f46e5);
+  height: 44px;
+  margin-top: 18px;
+  border: 1px solid rgba(196, 181, 253, 0.45);
+  border-radius: 12px;
+  background: linear-gradient(135deg, #6d28d9, #7c3aed 55%, #4f46e5);
   color: #ffffff;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   cursor: pointer;
+  box-shadow:
+    0 0 26px rgba(139, 92, 246, 0.5),
+    inset 0 1px 1px rgba(255, 255, 255, 0.32);
   transition:
     transform 0.2s ease,
     border-color 0.2s ease,
@@ -214,7 +230,7 @@
 
 .studyos-btn-submit:hover:not(:disabled) {
   transform: translateY(-1px);
-  border-color: #c4b5fd;
+  border-color: #ddd6fe;
 }
 
 .studyos-btn-submit:disabled {
@@ -223,7 +239,7 @@
 }
 
 .studyos-switch-row {
-  margin-top: 14px;
+  margin-top: 16px;
   text-align: center;
   font-size: 12.5px;
   color: var(--auth-secondary);
@@ -240,14 +256,8 @@
 }
 
 .studyos-switch-btn:hover {
-  color: #c4b5fd;
+  color: #ddd6fe;
   text-decoration: underline;
-}
-
-.studyos-switch-btn:focus-visible,
-.studyos-btn-submit:focus-visible {
-  outline: 2px solid var(--auth-violet-soft);
-  outline-offset: 2px;
 }
 
 /* Curtain Info Content */
@@ -290,7 +300,7 @@
   font-size: 32px;
   font-weight: 700;
   line-height: 1.12;
-  background: linear-gradient(135deg, #f9fafb, #c4b5fd 55%, #60a5fa);
+  background: linear-gradient(135deg, #ffffff, #ddd6fe 55%, #a78bfa);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -305,46 +315,8 @@
 .studyos-info-copy {
   font-size: 13px;
   line-height: 1.6;
-  color: rgba(249, 250, 251, 0.85);
+  color: rgba(226, 232, 240, 0.85);
   max-width: 215px;
-}
-
-/* Mobile Responsive Collapse */
-@media (max-width: 720px) {
-  .studyos-auth-card {
-    height: auto;
-    min-height: 460px;
-  }
-
-  .studyos-curved-shape,
-  .studyos-curved-shape2,
-  .studyos-info-content {
-    display: none;
-  }
-
-  .studyos-form-box {
-    width: 100%;
-    padding: 36px 24px 30px !important;
-    transition-delay: 0s !important;
-  }
-
-  .studyos-form-box.login {
-    position: relative;
-    height: auto;
-  }
-
-  .studyos-auth-card.active .studyos-form-box.login,
-  .studyos-form-box.register {
-    position: absolute;
-    inset: 0;
-    visibility: hidden;
-  }
-
-  .studyos-auth-card.active .studyos-form-box.register {
-    position: relative;
-    height: auto;
-    visibility: visible;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -354,5 +326,102 @@
   .studyos-info-content {
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;
+  }
+}
+/* Mobile Smooth Entrance, Floating Badges & Panel Slide Transitions */
+@keyframes studyosMobileEntrance {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes studyosFloatBadge {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes studyosSlideFromLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes studyosSlideFromRight {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes studyosPulseAura {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: translateX(-50%) scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1.04);
+  }
+}
+
+.studyos-mobile-entrance {
+  animation: studyosMobileEntrance 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.studyos-mobile-aura {
+  animation: studyosPulseAura 6s ease-in-out infinite;
+}
+
+.studyos-float-badge-1 {
+  animation: studyosFloatBadge 3.8s ease-in-out infinite;
+}
+
+.studyos-float-badge-2 {
+  animation: studyosFloatBadge 4.2s ease-in-out 0.5s infinite;
+}
+
+.studyos-panel-slide-left {
+  animation: studyosSlideFromLeft 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.studyos-panel-slide-right {
+  animation: studyosSlideFromRight 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* Strict Desktop vs Mobile View Isolation */
+@media (min-width: 768px) {
+  .studyos-mobile-entrance {
+    display: none !important;
+  }
+  .studyos-auth-shell {
+    display: block !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .studyos-auth-shell {
+    display: none !important;
+  }
+  .studyos-mobile-entrance {
+    display: block !important;
   }
 }

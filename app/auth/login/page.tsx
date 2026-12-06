@@ -129,20 +129,12 @@ function LoginForm() {
           </div>
 
           <div>
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="login-password"
-                className="block text-xs font-medium text-secondary"
-              >
-                Password <span className="text-rose-400">*</span>
-              </label>
-              <Link
-                href="/forgot-password"
-                className="text-xs font-medium text-violet-400 transition-colors hover:text-violet-300"
-              >
-                Forgot password?
-              </Link>
-            </div>
+            <label
+              htmlFor="login-password"
+              className="block text-xs font-medium text-secondary"
+            >
+              Password <span className="text-rose-400">*</span>
+            </label>
 
             <div className="relative mt-1.5">
               <input
@@ -168,6 +160,15 @@ function LoginForm() {
                   <Eye className="h-4 w-4" />
                 )}
               </button>
+            </div>
+
+            <div className="mt-2 flex justify-end">
+              <Link
+                href="/forgot-password"
+                className="text-xs font-medium text-violet-400 transition-colors hover:text-violet-300"
+              >
+                Forgot password?
+              </Link>
             </div>
           </div>
 
