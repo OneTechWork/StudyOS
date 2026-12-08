@@ -229,6 +229,13 @@ export async function updateExamAction(
           notes: validation.sanitized.syllabus_notes ?? "",
           chapters,
         });
+        if (mergedSyllabusNotes && mergedSyllabusNotes.length > 4000) {
+          return {
+            success: false,
+            error:
+              "Combined syllabus notes and chapter checklist exceed the 4000-character limit. Shorten your notes slightly.",
+          };
+        }
         if (chapters.length > 0) {
           const doneCount = chapters.filter((c) => c.done).length;
           mergedReadiness = Math.round((doneCount / chapters.length) * 100);

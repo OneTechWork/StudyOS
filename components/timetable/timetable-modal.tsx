@@ -21,9 +21,23 @@ export interface TimetableModalProps {
   subjects: Subject[];
   editingPeriod: TimetablePeriod | null;
   defaultDayOfWeek?: number;
+  defaultPeriodMinutes?: number;
   isSubmitting?: boolean;
   errorMessage?: string | null;
   onSubmit: (values: TimetableFormValues) => Promise<void> | void;
+}
+
+function addMinutesToHHMM(startHHMM: string, durationMinutes: number): string {
+  const [hStr, mStr] = startHHMM.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return "10:00";
+
+  const clampedDuration = Math.max(15, Math.min(240, durationMinutes));
+  const totalMins = Math.min(23 * 60 + 59, h * 60 + m + clampedDuration);
+  const outH = Math.floor(totalMins / 60);
+  const outM = totalMins % 60;
+  return `${String(outH).padStart(2, "0")}:${String(outM).padStart(2, "0")}`;
 }
 
 export function TimetableModal({
@@ -32,6 +46,7 @@ export function TimetableModal({
   subjects,
   editingPeriod,
   defaultDayOfWeek = 0,
+  defaultPeriodMinutes = 60,
   isSubmitting = false,
   errorMessage = null,
   onSubmit,
@@ -43,12 +58,14 @@ export function TimetableModal({
   const [topic, setTopic] = React.useState("");
   const [room, setRoom] = React.useState("");
   const [localError, setLocalError] = React.useState<string | null>(null);
+  const endTimeCustomizedRef = React.useRef(false);
 
   React.useEffect(() => {
     if (!open) return;
 
     setLocalError(null);
     if (editingPeriod) {
+      endTimeCustomizedRef.current = true;
       setSubjectId(editingPeriod.subjectId);
       setDayOfWeek(editingPeriod.dayOfWeek);
       setStartTime(editingPeriod.startTime);
@@ -56,14 +73,23 @@ export function TimetableModal({
       setTopic(editingPeriod.topic ?? "");
       setRoom(editingPeriod.room ?? "");
     } else {
+      endTimeCustomizedRef.current = false;
       setSubjectId(subjects[0]?.id ?? "");
       setDayOfWeek(defaultDayOfWeek);
-      setStartTime("09:00");
-      setEndTime("10:00");
+      const initialStart = "09:00";
+      setStartTime(initialStart);
+      setEndTime(addMinutesToHHMM(initialStart, defaultPeriodMinutes));
       setTopic("");
       setRoom("");
     }
-  }, [open, editingPeriod, defaultDayOfWeek, subjects]);
+  }, [open, editingPeriod, defaultDayOfWeek, defaultPeriodMinutes, subjects]);
+
+  const handleStartTimeChange = (nextStart: string) => {
+    setStartTime(nextStart);
+    if (!editingPeriod && !endTimeCustomizedRef.current && nextStart) {
+      setEndTime(addMinutesToHHMM(nextStart, defaultPeriodMinutes));
+    }
+  };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -181,7 +207,7 @@ export function TimetableModal({
               required
               disabled={isSubmitting}
               value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
+              onChange={(e) => handleStartTimeChange(e.target.value)}
               className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 font-mono text-sm text-white backdrop-blur-md transition-all focus:border-violet-400/60 focus:bg-white/[0.07] focus:shadow-[0_0_18px_rgba(139,92,246,0.28)] focus:outline-none disabled:opacity-60"
             />
           </div>
@@ -199,7 +225,10 @@ export function TimetableModal({
               required
               disabled={isSubmitting}
               value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
+              onChange={(e) => {
+                endTimeCustomizedRef.current = true;
+                setEndTime(e.target.value);
+              }}
               className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 font-mono text-sm text-white backdrop-blur-md transition-all focus:border-violet-400/60 focus:bg-white/[0.07] focus:shadow-[0_0_18px_rgba(139,92,246,0.28)] focus:outline-none disabled:opacity-60"
             />
           </div>

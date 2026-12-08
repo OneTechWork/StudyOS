@@ -21,6 +21,8 @@ export function Modal({
   children,
   className,
 }: ModalProps) {
+  const titleId = React.useId();
+
   React.useEffect(() => {
     if (!open) return;
 
@@ -47,7 +49,7 @@ export function Modal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="modal-title"
+      aria-labelledby={titleId}
     >
       {/* Backdrop */}
       <div
@@ -59,14 +61,14 @@ export function Modal({
       {/* Dialog Panel */}
       <div
         className={cn(
-          "relative z-10 w-full max-w-lg rounded-xl border border-border-strong bg-surface shadow-2xl",
+          "relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-border-strong bg-surface shadow-2xl",
           className,
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-5 py-4">
           <div>
             <h2
-              id="modal-title"
+              id={titleId}
               className="text-base font-semibold tracking-tight text-primary"
             >
               {title}
@@ -85,7 +87,7 @@ export function Modal({
           </button>
         </div>
 
-        <div className="p-5">{children}</div>
+        <div className="overflow-y-auto p-5">{children}</div>
       </div>
     </div>
   );

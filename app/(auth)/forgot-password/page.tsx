@@ -28,7 +28,7 @@ export default function ForgotPasswordPage() {
     if (isSubmitting) return;
 
     const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setError("Please enter a valid registered email address.");
       return;
     }

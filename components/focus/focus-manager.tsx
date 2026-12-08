@@ -25,7 +25,9 @@ import type { Subject, SubjectColor } from "@/types";
 import { cn } from "@/lib/utils";
 import {
   FOCUS_PRESETS,
+  type FocusDefaults,
   type FocusPreset,
+  type FocusSummaryStats,
   type StudySessionItem,
 } from "@/lib/constants/focus";
 import {
@@ -38,6 +40,8 @@ import { useToast } from "@/components/ui/toast-provider";
 export interface FocusManagerProps {
   subjects: Subject[];
   sessions: StudySessionItem[];
+  stats?: FocusSummaryStats;
+  focusDefaults?: FocusDefaults;
 }
 
 interface PendingAlarmCompletion {
@@ -51,6 +55,9 @@ interface WakeLockSentinelLike {
   released: boolean;
   release: () => Promise<void>;
 }
+
+const SESSION_GOAL_STORAGE_KEY = "studyos_focus_goal_note";
+const SESSION_SUBJECT_STORAGE_KEY = "studyos_focus_subject_id";
 
 const DOT_GLOW_CLASSES: Record<SubjectColor, string> = {
   violet: "bg-violet-400 shadow-[0_0_8px_#a78bfa]",
@@ -90,7 +97,10 @@ function getStartOfWeekMs(): number {
   return now.getTime();
 }
 
-function triggerAlarmPulse(audioCtx: AudioContext | null) {
+function triggerAlarmPulse(
+  audioCtx: AudioContext | null,
+  soundEnabled: boolean,
+) {
   if (typeof navigator !== "undefined" && "vibrate" in navigator) {
     try {
       navigator.vibrate([400, 180, 400, 180, 600]);
@@ -99,7 +109,7 @@ function triggerAlarmPulse(audioCtx: AudioContext | null) {
     }
   }
 
-  if (!audioCtx) return;
+  if (!soundEnabled || !audioCtx) return;
 
   try {
     if (audioCtx.state === "suspended") {
@@ -132,25 +142,109 @@ function triggerAlarmPulse(audioCtx: AudioContext | null) {
   }
 }
 
-export function FocusManager({ subjects, sessions }: FocusManagerProps) {
+export function FocusManager({
+  subjects,
+  sessions,
+  stats,
+  focusDefaults,
+}: FocusManagerProps) {
   const router = useRouter();
   const { showToast } = useToast();
+
+  const initialFocusMinutes = Math.max(
+    5,
+    Math.min(180, Math.round(focusDefaults?.defaultFocusMinutes ?? 25)),
+  );
+  const initialBreakMinutes = Math.max(
+    1,
+    Math.min(60, Math.round(focusDefaults?.defaultBreakMinutes ?? 5)),
+  );
+  const alarmSoundEnabled = focusDefaults?.alarmSoundEnabled ?? true;
+
+  const resolvedPresets = React.useMemo<ReadonlyArray<FocusPreset>>(
+    () =>
+      FOCUS_PRESETS.map((preset) => {
+        if (preset.id === "pomodoro") {
+          return {
+            ...preset,
+            minutes: initialFocusMinutes,
+            description: `${initialFocusMinutes} min focused study block`,
+          };
+        }
+        if (preset.id === "break") {
+          return {
+            ...preset,
+            minutes: initialBreakMinutes,
+            description: `${initialBreakMinutes} min rest (not logged as study time)`,
+          };
+        }
+        return preset;
+      }),
+    [initialFocusMinutes, initialBreakMinutes],
+  );
 
   // Timer Configuration State
   const [activePresetId, setActivePresetId] =
     React.useState<FocusPreset["id"]>("pomodoro");
   const [customMinutesInput, setCustomMinutesInput] = React.useState("30");
   const [isCustomMode, setIsCustomMode] = React.useState(false);
-  const [strictMode, setStrictMode] = React.useState(true);
+  const [strictMode, setStrictMode] = React.useState(
+    focusDefaults?.strictLockdownDefault ?? true,
+  );
 
   const [selectedSubjectId, setSelectedSubjectId] = React.useState<string>(
     subjects[0]?.id ?? "",
   );
   const [sessionGoal, setSessionGoal] = React.useState("");
 
+  // Restore draft session note & subject choice across accidental refreshes
+  React.useEffect(() => {
+    try {
+      const savedGoal = window.sessionStorage.getItem(SESSION_GOAL_STORAGE_KEY);
+      if (savedGoal) {
+        setSessionGoal(savedGoal);
+      }
+      const savedSubjectId = window.sessionStorage.getItem(
+        SESSION_SUBJECT_STORAGE_KEY,
+      );
+      if (
+        savedSubjectId !== null &&
+        (savedSubjectId === "" ||
+          subjects.some((subject) => subject.id === savedSubjectId))
+      ) {
+        setSelectedSubjectId(savedSubjectId);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [subjects]);
+
+  React.useEffect(() => {
+    try {
+      window.sessionStorage.setItem(SESSION_GOAL_STORAGE_KEY, sessionGoal);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [sessionGoal]);
+
+  React.useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        SESSION_SUBJECT_STORAGE_KEY,
+        selectedSubjectId,
+      );
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [selectedSubjectId]);
+
   // Timer Execution State
-  const [plannedSeconds, setPlannedSeconds] = React.useState(25 * 60);
-  const [remainingSeconds, setRemainingSeconds] = React.useState(25 * 60);
+  const [plannedSeconds, setPlannedSeconds] = React.useState(
+    initialFocusMinutes * 60,
+  );
+  const [remainingSeconds, setRemainingSeconds] = React.useState(
+    initialFocusMinutes * 60,
+  );
   const [isRunning, setIsRunning] = React.useState(false);
   const [isSavingSession, setIsSavingSession] = React.useState(false);
 
@@ -178,6 +272,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
   const completionTriggeredRef = React.useRef(false);
   const wakeLockRef = React.useRef<WakeLockSentinelLike | null>(null);
   const strikesRef = React.useRef(0);
+  const abortLockdownRef = React.useRef<() => Promise<void>>(async () => {});
 
   // Manual Log Modal State
   const [manualModalOpen, setManualModalOpen] = React.useState(false);
@@ -195,8 +290,9 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
 
   const activePreset = React.useMemo(
     () =>
-      FOCUS_PRESETS.find((p) => p.id === activePresetId) ?? FOCUS_PRESETS[0],
-    [activePresetId],
+      resolvedPresets.find((p) => p.id === activePresetId) ??
+      resolvedPresets[0],
+    [resolvedPresets, activePresetId],
   );
 
   const isBreakSession = !isCustomMode && activePreset.isBreak;
@@ -209,29 +305,28 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
     return map;
   }, [subjects]);
 
-  // Summary Stats
-  const todayStartMs = React.useMemo(() => getStartOfTodayMs(), []);
-  const weekStartMs = React.useMemo(() => getStartOfWeekMs(), []);
+  // Summary Stats (prefer uncapped server totals, fall back to session slice)
+  const focusedTodayMinutes = React.useMemo(() => {
+    if (stats) return stats.focusedTodayMinutes;
+    const todayStartMs = getStartOfTodayMs();
+    return sessions
+      .filter((s) => new Date(s.startedAt).getTime() >= todayStartMs)
+      .reduce((sum, s) => sum + s.durationMinutes, 0);
+  }, [stats, sessions]);
 
-  const focusedTodayMinutes = React.useMemo(
-    () =>
-      sessions
-        .filter((s) => new Date(s.startedAt).getTime() >= todayStartMs)
-        .reduce((sum, s) => sum + s.durationMinutes, 0),
-    [sessions, todayStartMs],
-  );
+  const focusedWeekMinutes = React.useMemo(() => {
+    if (stats) return stats.focusedWeekMinutes;
+    const weekStartMs = getStartOfWeekMs();
+    return sessions
+      .filter((s) => new Date(s.startedAt).getTime() >= weekStartMs)
+      .reduce((sum, s) => sum + s.durationMinutes, 0);
+  }, [stats, sessions]);
 
-  const focusedWeekMinutes = React.useMemo(
-    () =>
-      sessions
-        .filter((s) => new Date(s.startedAt).getTime() >= weekStartMs)
-        .reduce((sum, s) => sum + s.durationMinutes, 0),
-    [sessions, weekStartMs],
-  );
+  const totalSessionsCount = stats?.totalSessionsCount ?? sessions.length;
 
   // AudioContext initialization on user gesture
   const ensureAudioUnlocked = React.useCallback(() => {
-    if (typeof window === "undefined") return null;
+    if (typeof window === "undefined" || !alarmSoundEnabled) return null;
     try {
       const AudioCtx =
         window.AudioContext ||
@@ -239,7 +334,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
           .webkitAudioContext;
       if (!AudioCtx) return null;
 
-      if (!audioCtxRef.current) {
+      if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
         audioCtxRef.current = new AudioCtx();
       }
       if (audioCtxRef.current.state === "suspended") {
@@ -249,7 +344,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
     } catch {
       return null;
     }
-  }, []);
+  }, [alarmSoundEnabled]);
 
   // Fullscreen & Wake Lock Helpers
   const enterFullscreenSafe = React.useCallback(async () => {
@@ -326,22 +421,37 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
   const startContinuousAlarm = React.useCallback(() => {
     stopContinuousAlarm();
     const ctx = ensureAudioUnlocked();
-    triggerAlarmPulse(ctx);
+    triggerAlarmPulse(ctx, alarmSoundEnabled);
     alarmLoopRef.current = window.setInterval(() => {
-      triggerAlarmPulse(audioCtxRef.current);
+      triggerAlarmPulse(audioCtxRef.current, alarmSoundEnabled);
     }, 1500);
-  }, [ensureAudioUnlocked, stopContinuousAlarm]);
+  }, [alarmSoundEnabled, ensureAudioUnlocked, stopContinuousAlarm]);
 
-  // Cleanup on unmount
+  const stopAlarmRef = React.useRef(stopContinuousAlarm);
+  const releaseWakeLockRef = React.useRef(releaseWakeLockSafe);
+  React.useEffect(() => {
+    stopAlarmRef.current = stopContinuousAlarm;
+    releaseWakeLockRef.current = releaseWakeLockSafe;
+  }, [stopContinuousAlarm, releaseWakeLockSafe]);
+
+  // Cleanup strictly on unmount
   React.useEffect(() => {
     return () => {
-      stopContinuousAlarm();
-      void releaseWakeLockSafe();
+      stopAlarmRef.current();
+      void releaseWakeLockRef.current();
       if (holdIntervalRef.current !== null) {
         window.clearInterval(holdIntervalRef.current);
+        holdIntervalRef.current = null;
+      }
+      if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
+        void audioCtxRef.current.close().catch(() => null);
+        audioCtxRef.current = null;
+      }
+      if (typeof document !== "undefined" && document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => null);
       }
     };
-  }, [stopContinuousAlarm, releaseWakeLockSafe]);
+  }, []);
 
   // Strict Lockdown Distraction Listeners (Tab Switch, Fullscreen Exit, Tab Close)
   React.useEffect(() => {
@@ -443,6 +553,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
           subjectId: selectedSubjectId || null,
           durationMinutes: minutesCompleted,
           startedAt: startedAtISO ?? new Date().toISOString(),
+          source: "timer",
         });
 
         if (!result.success) {
@@ -535,6 +646,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
     const secs = parsed * 60;
     setPlannedSeconds(secs);
     setRemainingSeconds(secs);
+    return secs;
   };
 
   const handleStart = async () => {
@@ -543,10 +655,25 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
     ensureAudioUnlocked();
     await requestWakeLockSafe();
 
-    const baseRemaining =
+    let effectivePlannedSeconds = plannedSeconds;
+    let baseRemaining =
       remainingSeconds > 0 ? remainingSeconds : plannedSeconds;
+
+    // If user typed a custom duration while custom mode is active and hasn't clicked Set Min yet
+    if (
+      isCustomMode &&
+      !sessionStartIsoRef.current &&
+      remainingSeconds === plannedSeconds
+    ) {
+      const applied = handleApplyCustomMinutes();
+      if (applied) {
+        effectivePlannedSeconds = applied;
+        baseRemaining = applied;
+      }
+    }
+
     if (remainingSeconds === 0) {
-      setRemainingSeconds(plannedSeconds);
+      setRemainingSeconds(effectivePlannedSeconds);
     }
 
     if (!sessionStartIsoRef.current) {
@@ -598,6 +725,13 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
   const elapsedWholeMinutes = Math.floor(elapsedSeconds / 60);
 
   const handleAbortOrFinishLockdown = React.useCallback(async () => {
+    const liveRemaining = endTimestampRef.current
+      ? Math.max(0, Math.ceil((endTimestampRef.current - Date.now()) / 1000))
+      : remainingSeconds;
+    const liveElapsedMinutes = Math.floor(
+      Math.max(0, plannedSeconds - liveRemaining) / 60,
+    );
+
     setIsRunning(false);
     setLockdownActive(false);
     setDistractionWarning(null);
@@ -613,8 +747,8 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
     setDistractionStrikes(0);
     setRemainingSeconds(plannedSeconds);
 
-    if (!isBreakSession && elapsedWholeMinutes >= 1) {
-      await persistStudySession(elapsedWholeMinutes, startedAt, strikes);
+    if (!isBreakSession && liveElapsedMinutes >= 1) {
+      await persistStudySession(liveElapsedMinutes, startedAt, strikes);
     } else {
       showToast(
         "Focus lockdown ended before 1 full minute — session was not logged.",
@@ -622,16 +756,20 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
       );
     }
   }, [
-    elapsedWholeMinutes,
     exitFullscreenSafe,
     isBreakSession,
     persistStudySession,
     plannedSeconds,
     releaseWakeLockSafe,
+    remainingSeconds,
     showToast,
   ]);
 
-  // 3-Second Hold Button Handlers
+  React.useEffect(() => {
+    abortLockdownRef.current = handleAbortOrFinishLockdown;
+  }, [handleAbortOrFinishLockdown]);
+
+  // 3-Second Hold Button Handlers (uses latest abort callback ref to prevent stale closures)
   const startHoldToQuit = () => {
     if (holdIntervalRef.current !== null) return;
     const startedAt = Date.now();
@@ -650,7 +788,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
           holdIntervalRef.current = null;
         }
         setHoldProgress(0);
-        void handleAbortOrFinishLockdown();
+        void abortLockdownRef.current();
       }
     }, 40);
   };
@@ -682,6 +820,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
       const result = await logStudySessionAction({
         subjectId: manualSubjectId || null,
         durationMinutes: mins,
+        source: "manual",
       });
 
       if (!result.success) {
@@ -719,6 +858,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
       setDeletingSession(null);
     }
   };
+
   const progressPercent =
     plannedSeconds > 0
       ? Math.min(100, Math.round((elapsedSeconds / plannedSeconds) * 100))
@@ -833,7 +973,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
                 Logged Sessions
               </p>
               <p className="mt-2 font-mono text-2xl font-bold tracking-tight text-white tabular-nums sm:text-3xl">
-                {sessions.length}
+                {totalSessionsCount}
               </p>
             </div>
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-300/40 bg-gradient-to-br from-emerald-400/30 to-teal-500/20 text-emerald-300 shadow-[0_0_20px_rgba(52,211,153,0.42)]">
@@ -852,7 +992,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
         <section className="glass-card rounded-2xl p-6 lg:col-span-7">
           {/* Mode Preset Pills */}
           <div className="flex flex-wrap items-center gap-2">
-            {FOCUS_PRESETS.map((preset) => {
+            {resolvedPresets.map((preset) => {
               const isSelected = !isCustomMode && activePresetId === preset.id;
               return (
                 <button
@@ -881,6 +1021,12 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
                 aria-label="Custom timer minutes"
                 value={customMinutesInput}
                 onChange={(e) => setCustomMinutesInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleApplyCustomMinutes();
+                  }
+                }}
                 className="h-8 w-16 rounded-full border border-white/[0.1] bg-white/[0.05] px-2 text-center font-mono text-xs text-white backdrop-blur-md focus:border-violet-400/60 focus:outline-none disabled:opacity-50"
               />
               <button
@@ -1191,7 +1337,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
               </p>
             </div>
             <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-violet-200">
-              {sessions.length}
+              {totalSessionsCount}
             </span>
           </div>
 
@@ -1380,7 +1526,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
             </div>
           </div>
 
-          {/* Bottom 3-Second Hold-to-Quit Control */}
+          {/* Bottom 3-Second Hold-to-Quit Control (Pointer + Keyboard Accessible) */}
           <div className="mx-auto flex w-full max-w-md flex-col items-center gap-2">
             <button
               type="button"
@@ -1388,6 +1534,18 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
               onPointerUp={cancelHoldToQuit}
               onPointerLeave={cancelHoldToQuit}
               onPointerCancel={cancelHoldToQuit}
+              onKeyDown={(e) => {
+                if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+                  e.preventDefault();
+                  startHoldToQuit();
+                }
+              }}
+              onKeyUp={(e) => {
+                if (e.key === " " || e.key === "Enter") {
+                  cancelHoldToQuit();
+                }
+              }}
+              onBlur={cancelHoldToQuit}
               className="relative w-full overflow-hidden rounded-2xl border border-white/15 bg-white/[0.05] px-5 py-3.5 text-xs font-semibold text-slate-300 backdrop-blur-xl select-none transition-colors hover:border-rose-400/50 hover:text-white cursor-pointer"
             >
               <span
@@ -1427,7 +1585,7 @@ export function FocusManager({ subjects, sessions }: FocusManagerProps) {
 
             <p className="mt-2 text-xs leading-relaxed text-slate-300">
               {pendingAlarm.isBreak
-                ? "Your 5-minute rest break has finished. Stop the alarm to return to your study desk."
+                ? `Your ${pendingAlarm.minutes}-minute rest break has finished. Stop the alarm to return to your study desk.`
                 : `You completed ${pendingAlarm.minutes} minutes on ${
                     activeSubject?.name ?? "General Study"
                   } with ${pendingAlarm.strikes} distraction ${

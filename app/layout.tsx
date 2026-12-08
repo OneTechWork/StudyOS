@@ -17,6 +17,10 @@ export const metadata: Metadata = {
   description:
     "Focused academic workspace, timetable planner, task manager, and study analytics for students.",
   manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/api/pwa-icon?size=192",
+    apple: "/api/pwa-icon?size=192",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",

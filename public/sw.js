@@ -1,4 +1,4 @@
-self.addEventListener("install", (event) => {
+self.addEventListener("install", () => {
   self.skipWaiting();
 });
 
@@ -41,22 +41,61 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl =
+  const rawTarget =
     (event.notification.data && event.notification.data.url) || "/dashboard";
+  const targetUrl = new URL(rawTarget, self.location.origin).href;
 
   event.waitUntil(
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
-      .then((clientList) => {
-        for (const client of clientList) {
-          if ("focus" in client) {
-            client.navigate(targetUrl);
-            return client.focus();
+      .then(async (clientList) => {
+        const originClients = clientList.filter((client) =>
+          client.url.startsWith(self.location.origin),
+        );
+
+        // 1. Focus a tab already displaying the target route
+        const exactMatch = originClients.find((client) => {
+          try {
+            return new URL(client.url).href === targetUrl;
+          } catch {
+            return false;
+          }
+        });
+        if (exactMatch && "focus" in exactMatch) {
+          return exactMatch.focus();
+        }
+
+        // 2. Reuse a non-focus tab so an active strict lockdown timer is not killed
+        const reusableClient = originClients.find((client) => {
+          try {
+            const path = new URL(client.url).pathname;
+            return !path.startsWith("/focus");
+          } catch {
+            return true;
+          }
+        });
+
+        if (reusableClient) {
+          if ("navigate" in reusableClient) {
+            try {
+              const navigated = await reusableClient.navigate(targetUrl);
+              if (navigated && "focus" in navigated) {
+                return navigated.focus();
+              }
+            } catch {
+              // Fall through to openWindow if navigation is disallowed
+            }
+          }
+          if ("focus" in reusableClient && !reusableClient.url.includes("/focus")) {
+            return reusableClient.focus();
           }
         }
+
+        // 3. Open a fresh tab (safe when only a /focus timer tab or no window exists)
         if (self.clients.openWindow) {
           return self.clients.openWindow(targetUrl);
         }
+        return undefined;
       }),
   );
 });

@@ -10,9 +10,17 @@ const PROTECTED_PREFIXES = [
   "/exams",
   "/analytics",
   "/settings",
+  "/vault",
 ];
 
-const AUTH_ROUTES = ["/login", "/register", "/forgot-password"];
+const AUTH_ROUTES = [
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/auth/login",
+  "/auth/register",
+  "/auth/forgot-password",
+];
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({

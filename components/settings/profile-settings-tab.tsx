@@ -91,6 +91,12 @@ export function ProfileSettingsTab({
           type: "success",
           message: result.message ?? "Profile & academic identity saved.",
         });
+        setFullName(fullName.trim());
+        setClassName(className.trim());
+        setSchoolName(schoolName.trim());
+        setStreamOrBoard(streamOrBoard.trim());
+        setAcademicYear(academicYear.trim() || "2026–27");
+        setBio(bio.trim());
         router.refresh();
       }
     } catch {

@@ -30,6 +30,11 @@ export function ScheduleAlertsTab({
     React.useState<number>(profile.defaultPeriodMinutes);
   const [isSaving, setIsSaving] = React.useState(false);
 
+  React.useEffect(() => {
+    setExamAlertDays(profile.examAlertDays);
+    setDefaultPeriodMinutes(profile.defaultPeriodMinutes);
+  }, [profile.examAlertDays, profile.defaultPeriodMinutes]);
+
   const isDirty =
     examAlertDays !== profile.examAlertDays ||
     defaultPeriodMinutes !== profile.defaultPeriodMinutes;

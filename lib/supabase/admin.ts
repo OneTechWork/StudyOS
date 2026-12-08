@@ -1,6 +1,13 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
-export function createAdminClient() {
+export function hasAdminClientConfig(): boolean {
+  return Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.SUPABASE_SERVICE_ROLE_KEY,
+  );
+}
+
+export function createAdminClient(): SupabaseClient {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -16,4 +23,11 @@ export function createAdminClient() {
       persistSession: false,
     },
   });
+}
+
+export function tryCreateAdminClient(): SupabaseClient | null {
+  if (!hasAdminClientConfig()) {
+    return null;
+  }
+  return createAdminClient();
 }

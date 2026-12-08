@@ -87,7 +87,7 @@ export function SlidingAuthCard({ initialMode }: SlidingAuthCardProps) {
     setShowMobilePassword(false);
     if (typeof window !== "undefined") {
       const targetPath = nextIsRegister ? "/register" : "/login";
-      window.history.replaceState(null, "", targetPath);
+      window.history.replaceState(null, "", `${targetPath}${window.location.search}`);
     }
   };
 
@@ -149,7 +149,7 @@ export function SlidingAuthCard({ initialMode }: SlidingAuthCardProps) {
       return;
     }
 
-    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setRegError("Please enter a valid email address.");
       return;
     }
@@ -169,6 +169,10 @@ export function SlidingAuthCard({ initialMode }: SlidingAuthCardProps) {
         email: trimmedEmail,
         password: regPassword,
         options: {
+          emailRedirectTo:
+            typeof window !== "undefined"
+              ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeRedirect)}`
+              : undefined,
           data: {
             full_name: trimmedName,
             class_name: trimmedClass || null,
@@ -210,7 +214,7 @@ export function SlidingAuthCard({ initialMode }: SlidingAuthCardProps) {
         });
       }
 
-      window.location.assign("/dashboard");
+      window.location.assign(safeRedirect);
     } catch {
       setRegError("Network error during registration. Please try again.");
       setIsRegistering(false);
@@ -255,7 +259,7 @@ export function SlidingAuthCard({ initialMode }: SlidingAuthCardProps) {
         });
       }
 
-      window.location.assign("/dashboard");
+      window.location.assign(safeRedirect);
     } catch {
       setRegError("Network error while verifying OTP. Please try again.");
       setIsVerifyingOtp(false);

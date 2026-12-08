@@ -122,19 +122,19 @@ export function ShareStudyCardModal({
     const dateWidth = ctx.measureText(todayStr).width;
     ctx.fillText(todayStr, W - pad - 56 - dateWidth, pad + 94);
 
-    // 5. Student Name & Subtitle
+    // 5. Student Name & Subtitle (clamped maxWidth to prevent canvas edge overflow)
     ctx.fillStyle = "#a78bfa";
     ctx.font = "600 26px system-ui, -apple-system, sans-serif";
     ctx.fillText("DAILY STUDY PROOF-OF-WORK", pad + 56, pad + 185);
 
     ctx.fillStyle = "#ffffff";
     ctx.font = "800 58px system-ui, -apple-system, sans-serif";
-    ctx.fillText(data.studentName, pad + 56, pad + 255);
+    ctx.fillText(data.studentName, pad + 56, pad + 255, cardW - 112);
 
     if (data.className) {
       ctx.fillStyle = "#94a3b8";
       ctx.font = "500 28px system-ui, -apple-system, sans-serif";
-      ctx.fillText(data.className, pad + 56, pad + 302);
+      ctx.fillText(data.className, pad + 56, pad + 302, cardW - 112);
     }
 
     // 6. Hero Streak Banner Box
@@ -166,6 +166,7 @@ export function ShareStudyCardModal({
       `${data.studyStreakDays} ${data.studyStreakDays === 1 ? "DAY" : "DAYS"}`,
       pad + 96,
       heroY + 172,
+      cardW - 192,
     );
 
     ctx.fillStyle = "#34d399";
@@ -210,11 +211,11 @@ export function ShareStudyCardModal({
 
       ctx.fillStyle = "#94a3b8";
       ctx.font = "600 21px system-ui, -apple-system, sans-serif";
-      ctx.fillText(kpi.label, bx + 28, gridY + 58);
+      ctx.fillText(kpi.label, bx + 28, gridY + 58, boxW - 56);
 
       ctx.fillStyle = kpi.accent;
       ctx.font = "800 44px system-ui, -apple-system, sans-serif";
-      ctx.fillText(kpi.value, bx + 28, gridY + 134);
+      ctx.fillText(kpi.value, bx + 28, gridY + 134, boxW - 56);
     });
 
     // 8. 28-Day Visual Consistency Strip
@@ -318,8 +319,11 @@ export function ShareStudyCardModal({
         });
         return;
       }
-    } catch {
-      // Fall back to download if share sheet cancelled or unsupported
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") {
+        // User intentionally dismissed the OS share sheet — don't force a download
+        return;
+      }
     }
 
     handleDownloadPng();

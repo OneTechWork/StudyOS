@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   Search,
   Bell,
@@ -13,11 +13,8 @@ import {
 } from "lucide-react";
 import type { SubjectColor } from "@/types";
 import { cn } from "@/lib/utils";
-import {
-  savePushSubscriptionAction,
-  markAllNotificationsReadAction,
-} from "@/lib/actions/notifications";
 import { getNavItemByPath } from "./nav-config";
+import { usePushNotifications } from "./push-notifications-context";
 import type {
   WorkspaceUser,
   GlobalSearchItem,
@@ -42,62 +39,24 @@ const AVATAR_GLOW_CLASSES: Record<SubjectColor, string> = {
   cyan: "border-cyan-300/50 bg-gradient-to-br from-cyan-400/30 to-teal-500/20 text-cyan-100 shadow-[0_0_16px_rgba(34,211,238,0.45)]",
 };
 
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; i += 1) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
-}
-
-export function MobileHeader({
-  user,
-  searchItems,
-  notifications,
-}: MobileHeaderProps) {
+export function MobileHeader({ user, searchItems }: MobileHeaderProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const currentNav = getNavItemByPath(pathname);
+  const {
+    pushEnabled,
+    isMutatingPush,
+    pushStatusText,
+    notifications,
+    unreadCount,
+    enablePush,
+    disablePush,
+    markNotificationRead,
+    markAllRead,
+  } = usePushNotifications();
 
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
-
   const [alertsOpen, setAlertsOpen] = React.useState(false);
-  const [pushEnabled, setPushEnabled] = React.useState(false);
-  const [isEnablingPush, setIsEnablingPush] = React.useState(false);
-  const [pushStatusText, setPushStatusText] = React.useState<string | null>(
-    null,
-  );
-
-  React.useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      !("serviceWorker" in navigator) ||
-      !("PushManager" in window)
-    ) {
-      return;
-    }
-
-    let active = true;
-    void (async () => {
-      try {
-        const reg = await navigator.serviceWorker.register("/sw.js");
-        const existingSub = await reg.pushManager.getSubscription();
-        if (active && existingSub && Notification.permission === "granted") {
-          setPushEnabled(true);
-        }
-      } catch {
-        // Ignore SW check error
-      }
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const filteredResults = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -111,88 +70,6 @@ export function MobileHeader({
       )
       .slice(0, 10);
   }, [searchItems, searchQuery]);
-
-  const unreadCount = React.useMemo(
-    () => notifications.filter((n) => !n.isRead).length,
-    [notifications],
-  );
-
-  const handleEnablePush = async () => {
-    if (isEnablingPush) return;
-
-    if (
-      typeof window === "undefined" ||
-      !("serviceWorker" in navigator) ||
-      !("PushManager" in window) ||
-      !("Notification" in window)
-    ) {
-      setPushStatusText("Add StudyOS to Home Screen to enable push alerts.");
-      return;
-    }
-
-    const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-    if (!vapidPublicKey) {
-      setPushStatusText("Push configuration missing on server.");
-      return;
-    }
-
-    setPushStatusText(null);
-    setIsEnablingPush(true);
-
-    try {
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") {
-        setPushStatusText("Allow notifications in browser settings first.");
-        setIsEnablingPush(false);
-        return;
-      }
-
-      const registration = await navigator.serviceWorker.register("/sw.js");
-      await navigator.serviceWorker.ready;
-
-      let subscription = await registration.pushManager.getSubscription();
-      if (!subscription) {
-        const appServerKey = urlBase64ToUint8Array(vapidPublicKey);
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: appServerKey.buffer as ArrayBuffer,
-        });
-      }
-
-      const jsonSub = subscription.toJSON();
-      if (!jsonSub.endpoint || !jsonSub.keys?.p256dh || !jsonSub.keys?.auth) {
-        setPushStatusText("Unable to read device push keys.");
-        setIsEnablingPush(false);
-        return;
-      }
-
-      const res = await savePushSubscriptionAction({
-        endpoint: jsonSub.endpoint,
-        keys: {
-          p256dh: jsonSub.keys.p256dh,
-          auth: jsonSub.keys.auth,
-        },
-        userAgent: navigator.userAgent,
-      });
-
-      if (!res.success) {
-        setPushStatusText(res.error ?? "Failed to enable push.");
-      } else {
-        setPushEnabled(true);
-        setPushStatusText("Lock-screen alerts active on this phone!");
-        router.refresh();
-      }
-    } catch {
-      setPushStatusText("Push setup requires HTTPS (live domain).");
-    } finally {
-      setIsEnablingPush(false);
-    }
-  };
-
-  const handleMarkRead = async () => {
-    await markAllNotificationsReadAction();
-    router.refresh();
-  };
 
   const initials =
     user.fullName
@@ -409,7 +286,7 @@ export function MobileHeader({
             aria-hidden="true"
           />
 
-          <div className="glass-card relative z-10 max-h-[82vh] w-full rounded-t-3xl border-t border-violet-400/35 bg-[#0c1222]/95 p-5 shadow-[0_-20px_60px_rgba(0,0,0,0.85),0_0_36px_rgba(139,92,246,0.22)] backdrop-blur-2xl">
+          <div className="relative z-10 max-h-[82vh] w-full rounded-t-3xl border-t border-violet-400/35 bg-[#0c1222]/95 p-5 shadow-[0_-20px_60px_rgba(0,0,0,0.85),0_0_36px_rgba(139,92,246,0.22)] backdrop-blur-2xl">
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
 
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
@@ -428,7 +305,7 @@ export function MobileHeader({
                 {unreadCount > 0 && (
                   <button
                     type="button"
-                    onClick={() => void handleMarkRead()}
+                    onClick={() => void markAllRead()}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-violet-300 hover:text-white cursor-pointer"
                   >
                     <CheckCheck className="h-3.5 w-3.5" />
@@ -473,16 +350,26 @@ export function MobileHeader({
                 {!pushEnabled ? (
                   <button
                     type="button"
-                    disabled={isEnablingPush}
-                    onClick={() => void handleEnablePush()}
+                    disabled={isMutatingPush}
+                    onClick={() => void enablePush()}
                     className="shrink-0 rounded-xl border border-violet-300/45 bg-gradient-to-r from-violet-600 to-purple-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-[0_0_18px_rgba(139,92,246,0.5)] disabled:opacity-50 cursor-pointer"
                   >
-                    {isEnablingPush ? "Enabling..." : "Enable"}
+                    {isMutatingPush ? "Enabling..." : "Enable"}
                   </button>
                 ) : (
-                  <span className="shrink-0 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-300">
-                    Active
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      Active
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isMutatingPush}
+                      onClick={() => void disablePush()}
+                      className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] font-semibold text-slate-300 hover:border-rose-400/40 hover:text-rose-200 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isMutatingPush ? "..." : "Disable"}
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -505,7 +392,12 @@ export function MobileHeader({
                     <li key={item.id}>
                       <Link
                         href={item.url}
-                        onClick={() => setAlertsOpen(false)}
+                        onClick={() => {
+                          if (!item.isRead) {
+                            void markNotificationRead(item.id);
+                          }
+                          setAlertsOpen(false);
+                        }}
                         className={cn(
                           "block rounded-xl px-3 py-3 transition-colors hover:bg-white/[0.06]",
                           !item.isRead && "bg-violet-500/[0.08]",

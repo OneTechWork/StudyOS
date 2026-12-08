@@ -83,9 +83,9 @@ export function AnalyticsDashboard({ data }: AnalyticsDashboardProps) {
   const dailyStudyAverage =
     Math.round((data.focusedWeekMinutes / 60 / 7) * 10) / 10;
   const dailyTargetHours =
-    data.weeklyTargetHours > 0
-      ? Math.round((data.weeklyTargetHours / 7) * 10) / 10
-      : 5.0;
+    data.dailyGoalHours > 0
+      ? Math.round(data.dailyGoalHours * 10) / 10
+      : data.weeklyTargetHours > 0 ? Math.round((data.weeklyTargetHours / 7) * 10) / 10 : 5.0;
 
   const totalTasks = data.pendingTasksCount + data.completedTasksCount;
   const taskCompletionRate =

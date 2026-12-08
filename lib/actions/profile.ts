@@ -1,7 +1,9 @@
 "use server";
 
-import { createAdminClient } from "@/lib/supabase/admin";
+import type { User } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { SubjectColor } from "@/types";
 
@@ -47,6 +49,51 @@ const VALID_COLORS: ReadonlySet<SubjectColor> = new Set([
   "rose",
   "cyan",
 ]);
+
+function getFallbackFullName(user: User): string {
+  const metaName =
+    typeof user.user_metadata?.full_name === "string"
+      ? user.user_metadata.full_name.trim()
+      : "";
+  if (metaName.length >= 2) return metaName;
+  const emailPrefix = user.email?.split("@")[0]?.trim() ?? "";
+  return emailPrefix.length >= 2 ? emailPrefix : "Student";
+}
+
+async function saveProfileFieldsSafe(
+  supabase: SupabaseClient,
+  user: User,
+  fields: Record<string, unknown>,
+) {
+  const payload = {
+    ...fields,
+    updated_at: new Date().toISOString(),
+  };
+
+  const { data: updated, error: updateError } = await supabase
+    .from("profiles")
+    .update(payload)
+    .eq("id", user.id)
+    .select("id")
+    .maybeSingle();
+
+  if (updateError) {
+    return { error: updateError };
+  }
+
+  if (updated) {
+    return { error: null };
+  }
+
+  // Edge case: create missing profile row with required NOT NULL full_name
+  const { error: upsertError } = await supabase.from("profiles").upsert({
+    id: user.id,
+    full_name: getFallbackFullName(user),
+    ...payload,
+  });
+
+  return { error: upsertError };
+}
 
 export async function updateProfileIdentityAction(
   input: ProfileIdentityInput,
@@ -193,14 +240,12 @@ export async function updateStudyPreferencesAction(
     };
   }
 
-  const { error } = await supabase.from("profiles").upsert({
-    id: user.id,
+  const { error } = await saveProfileFieldsSafe(supabase, user, {
     daily_goal_hours: goal,
     default_focus_minutes: focusMins,
     default_break_minutes: breakMins,
     strict_lockdown_default: Boolean(input.strictLockdownDefault),
     alarm_sound_enabled: Boolean(input.alarmSoundEnabled),
-    updated_at: new Date().toISOString(),
   });
 
   if (error) {
@@ -253,11 +298,9 @@ export async function updateScheduleAlertsAction(
     };
   }
 
-  const { error } = await supabase.from("profiles").upsert({
-    id: user.id,
+  const { error } = await saveProfileFieldsSafe(supabase, user, {
     exam_alert_days: alertDays,
     default_period_minutes: periodMins,
-    updated_at: new Date().toISOString(),
   });
 
   if (error) {
@@ -499,6 +542,7 @@ export async function resetFocusLogsAction(): Promise<ActionResult> {
     message: "All study session logs have been reset.",
   };
 }
+
 export async function deleteAccountPermanentlyAction(
   confirmationText: string,
 ): Promise<ActionResult> {
@@ -525,12 +569,17 @@ export async function deleteAccountPermanentlyAction(
   try {
     const adminClient = createAdminClient();
 
-    // Clean up all user workspace tables first
+    // Clean up child & push tables first, then parent tables
     await Promise.all([
+      adminClient.from("push_subscriptions").delete().eq("user_id", user.id),
+      adminClient.from("user_notifications").delete().eq("user_id", user.id),
       adminClient.from("study_sessions").delete().eq("user_id", user.id),
       adminClient.from("exams").delete().eq("user_id", user.id),
       adminClient.from("tasks").delete().eq("user_id", user.id),
       adminClient.from("timetable").delete().eq("user_id", user.id),
+    ]);
+
+    await Promise.all([
       adminClient.from("subjects").delete().eq("user_id", user.id),
       adminClient.from("profiles").delete().eq("id", user.id),
     ]);

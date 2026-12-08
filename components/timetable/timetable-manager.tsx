@@ -32,6 +32,7 @@ import { useToast } from "@/components/ui/toast-provider";
 export interface TimetableManagerProps {
   subjects: Subject[];
   periods: TimetablePeriod[];
+  defaultPeriodMinutes?: number;
 }
 
 const DOT_GLOW_CLASSES: Record<SubjectColor, string> = {
@@ -71,7 +72,7 @@ function formatDurationLabel(minutes: number): string {
   return mins === 0 ? `${hrs}h` : `${hrs}h ${mins}m`;
 }
 
-export function TimetableManager({ subjects, periods }: TimetableManagerProps) {
+export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 }: TimetableManagerProps) {
   const router = useRouter();
   const { showToast } = useToast();
   const todayIndex = React.useMemo(() => getTodayDayIndex(), []);
@@ -587,6 +588,7 @@ export function TimetableManager({ subjects, periods }: TimetableManagerProps) {
         subjects={subjects}
         editingPeriod={editingPeriod}
         defaultDayOfWeek={defaultDay}
+        defaultPeriodMinutes={defaultPeriodMinutes}
         isSubmitting={isSubmitting}
         errorMessage={modalError}
         onSubmit={handleSavePeriod}

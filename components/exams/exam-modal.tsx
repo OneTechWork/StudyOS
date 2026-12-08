@@ -4,6 +4,7 @@ import * as React from "react";
 import { AlertCircle, Loader2 } from "lucide-react";
 import type { Subject } from "@/types";
 import type { StudyExam } from "@/lib/constants/exams";
+import { addDaysToDateKey, getDateKeyInTimeZone } from "@/lib/date-utils";
 import { Modal } from "@/components/ui/modal";
 
 export interface ExamFormValues {
@@ -21,18 +22,14 @@ export interface ExamModalProps {
   onClose: () => void;
   subjects: Subject[];
   editingExam: StudyExam | null;
+  hasSyncedChapters?: boolean;
   isSubmitting?: boolean;
   errorMessage?: string | null;
   onSubmit: (values: ExamFormValues) => Promise<void> | void;
 }
 
 function getDefaultNextWeekDate(): string {
-  const date = new Date();
-  date.setDate(date.getDate() + 7);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return addDaysToDateKey(getDateKeyInTimeZone(new Date()), 7);
 }
 
 export function ExamModal({
@@ -40,6 +37,7 @@ export function ExamModal({
   onClose,
   subjects,
   editingExam,
+  hasSyncedChapters = false,
   isSubmitting = false,
   errorMessage = null,
   onSubmit,
@@ -236,7 +234,12 @@ export function ExamModal({
               htmlFor="exam-readiness"
               className="text-xs font-medium text-slate-300"
             >
-              Syllabus Readiness
+              Syllabus Readiness{" "}
+              {hasSyncedChapters && (
+                <span className="ml-1 text-[10px] text-cyan-300">
+                  (Auto-synced from chapters)
+                </span>
+              )}
             </label>
             <span className="font-mono text-xs font-bold text-violet-300 tabular-nums">
               {readinessPercent}%
@@ -248,11 +251,17 @@ export function ExamModal({
             min={0}
             max={100}
             step={5}
-            disabled={isSubmitting}
+            disabled={isSubmitting || hasSyncedChapters}
             value={readinessPercent}
             onChange={(e) => setReadinessPercent(Number(e.target.value))}
-            className="mt-2.5 h-2 w-full cursor-pointer appearance-none rounded-lg bg-white/[0.1] accent-violet-500 disabled:opacity-60"
+            className="mt-2.5 h-2 w-full cursor-pointer appearance-none rounded-lg bg-white/[0.1] accent-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
           />
+          {hasSyncedChapters && (
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              Update chapter checkboxes in the exam&apos;s Chapters checklist to
+              change readiness.
+            </p>
+          )}
         </div>
 
         <div>

@@ -45,10 +45,12 @@ export function SubjectModal({
   const [teacher, setTeacher] = React.useState("");
   const [color, setColor] = React.useState<SubjectColor>("violet");
   const [targetHours, setTargetHours] = React.useState("6");
+  const [localError, setLocalError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (!open) return;
 
+    setLocalError(null);
     if (editingSubject) {
       setName(editingSubject.name);
       setCode(editingSubject.code ?? "");
@@ -69,20 +71,28 @@ export function SubjectModal({
     if (isSubmitting) return;
 
     const trimmedName = name.trim();
-    if (!trimmedName) return;
+    if (trimmedName.length < 2) {
+      setLocalError("Please enter a subject name (at least 2 characters).");
+      return;
+    }
 
     const parsedHours = Number(targetHours);
-    const validHours =
-      !Number.isNaN(parsedHours) && parsedHours > 0 ? parsedHours : 6;
+    if (Number.isNaN(parsedHours) || parsedHours < 0.5 || parsedHours > 60) {
+      setLocalError("Weekly goal hours must be between 0.5 and 60.");
+      return;
+    }
 
+    setLocalError(null);
     await onSubmit({
       name: trimmedName,
       code: code.trim().toUpperCase(),
       teacher: teacher.trim(),
       color,
-      targetHoursPerWeek: validHours,
+      targetHoursPerWeek: Math.round(parsedHours * 10) / 10,
     });
   };
+
+  const activeError = errorMessage || localError;
 
   return (
     <Modal
@@ -91,13 +101,13 @@ export function SubjectModal({
       title={editingSubject ? "Edit Subject" : "Add New Subject"}
       description="Configure subject details, glowing color tag, and weekly study hour goal."
     >
-      {errorMessage && (
+      {activeError && (
         <div
           role="alert"
           className="mb-4 flex items-start gap-2.5 rounded-xl border border-rose-400/35 bg-rose-500/15 p-3 text-xs text-rose-200 backdrop-blur-md"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-          <p className="leading-relaxed">{errorMessage}</p>
+          <p className="leading-relaxed">{activeError}</p>
         </div>
       )}
 

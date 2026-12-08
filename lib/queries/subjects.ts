@@ -1,4 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
+import { getServerRequestTimeZone } from "@/lib/timezone-server";
+import { getStartOfWeekInfo } from "@/lib/date-utils";
 import type { Subject, SubjectColor } from "@/types";
 import type { SubjectRow } from "@/types/database";
 
@@ -17,18 +19,11 @@ function normalizeColor(color: string): SubjectColor {
     : "violet";
 }
 
-function getStartOfCurrentWeekISO(): string {
-  const now = new Date();
-  const day = now.getDay();
-  const diffToMonday = day === 0 ? -6 : 1 - day;
-  const monday = new Date(now);
-  monday.setHours(0, 0, 0, 0);
-  monday.setDate(now.getDate() + diffToMonday);
-  return monday.toISOString();
-}
-
 export async function getUserSubjects(): Promise<Subject[]> {
-  const supabase = await createClient();
+  const [supabase, timeZone] = await Promise.all([
+    createClient(),
+    getServerRequestTimeZone(),
+  ]);
   const {
     data: { user },
     error: authError,
@@ -50,12 +45,12 @@ export async function getUserSubjects(): Promise<Subject[]> {
     return [];
   }
 
-  const weekStartISO = getStartOfCurrentWeekISO();
+  const { weekStartUTCISO } = getStartOfWeekInfo(new Date(), timeZone);
   const { data: sessionRows } = await supabase
     .from("study_sessions")
     .select("subject_id, duration_minutes")
     .eq("user_id", user.id)
-    .gte("started_at", weekStartISO);
+    .gte("started_at", weekStartUTCISO);
 
   const minutesBySubject = new Map<string, number>();
   if (sessionRows) {

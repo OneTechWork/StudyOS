@@ -9,6 +9,27 @@ export interface RecoveryActionResult {
   message?: string;
 }
 
+function resolveSafeOrigin(rawHost: string | null, rawProto: string | null): string {
+  const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (configuredSiteUrl) {
+    try {
+      return new URL(configuredSiteUrl).origin;
+    } catch {
+      // Ignore malformed env var and fall back to header validation
+    }
+  }
+
+  const candidateHost = (rawHost ?? "").trim();
+  const isValidHost = /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(candidateHost);
+  const safeHost = isValidHost ? candidateHost : "localhost:3000";
+  const isLocalHost =
+    safeHost.startsWith("localhost") || safeHost.startsWith("127.0.0.1");
+  const safeProto =
+    isLocalHost && rawProto === "http" ? "http" : isLocalHost ? "http" : "https";
+
+  return `${safeProto}://${safeHost}`;
+}
+
 export async function requestPasswordResetAction(
   email: string,
 ): Promise<RecoveryActionResult> {
@@ -21,11 +42,10 @@ export async function requestPasswordResetAction(
   }
 
   const headerStore = await headers();
-  const host = headerStore.get("host") || "localhost:3000";
-  const proto =
-    headerStore.get("x-forwarded-proto") ||
-    (host.includes("localhost") ? "http" : "https");
-  const origin = `${proto}://${host}`;
+  const origin = resolveSafeOrigin(
+    headerStore.get("host"),
+    headerStore.get("x-forwarded-proto"),
+  );
 
   const supabase = await createClient();
   const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {

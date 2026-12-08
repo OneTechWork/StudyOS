@@ -1,13 +1,15 @@
 "use server";
 
-import { dispatchLockScreenNotification } from "@/lib/push/send-push";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { dispatchLockScreenNotification } from "@/lib/push/send-push";
 
 export interface LogStudySessionInput {
   subjectId: string | null;
   durationMinutes: number;
   startedAt?: string;
+  source?: "timer" | "manual";
+  notify?: boolean;
 }
 
 export interface ActionResult {
@@ -52,10 +54,11 @@ export async function logStudySessionAction(
     };
   }
 
+  let subjectName: string | null = null;
   if (subjectId) {
     const { data: ownedSubject } = await supabase
       .from("subjects")
-      .select("id")
+      .select("id, name")
       .eq("id", subjectId)
       .eq("user_id", user.id)
       .maybeSingle();
@@ -66,6 +69,7 @@ export async function logStudySessionAction(
         error: "Selected subject was not found in your account.",
       };
     }
+    subjectName = ownedSubject.name;
   }
 
   const { error } = await supabase.from("study_sessions").insert({
@@ -82,13 +86,27 @@ export async function logStudySessionAction(
     };
   }
 
-  await dispatchLockScreenNotification({
-    userId: user.id,
-    title: `Focus Session Complete (${duration}m)`,
-    body: `Great job! ${duration} minutes logged to your study analytics.`,
-    category: "focus",
-    url: "/analytics",
-  });
+  if (input.notify !== false) {
+    const isManual = input.source === "manual";
+    const subjectLabel = subjectName ? ` for ${subjectName}` : "";
+
+    try {
+      await dispatchLockScreenNotification({
+        client: supabase,
+        userId: user.id,
+        title: isManual
+          ? `Study Session Logged (${duration}m)`
+          : `Focus Session Complete (${duration}m)`,
+        body: isManual
+          ? `Added ${duration} minutes${subjectLabel} to your study analytics.`
+          : `Great job! ${duration} minutes${subjectLabel} logged to your study analytics.`,
+        category: "focus",
+        url: "/analytics",
+      });
+    } catch {
+      // Non-fatal: session persistence succeeded
+    }
+  }
 
   revalidatePath("/focus");
   revalidatePath("/subjects");

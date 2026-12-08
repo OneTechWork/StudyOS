@@ -19,6 +19,7 @@ import {
 } from "@/lib/actions/profile";
 import { createClient } from "@/lib/supabase/client";
 import { Modal } from "@/components/ui/modal";
+import { cleanupBrowserPushBeforeSignOut } from "@/components/layout/push-notifications-context";
 import type { SettingsBanner } from "./settings-shared";
 
 export interface AccountSecurityTabProps {
@@ -53,6 +54,20 @@ export function AccountSecurityTab({
       year: "numeric",
     });
   }, [profile.createdAt]);
+
+  const performClientSignOut = async (clearLocalVault = false) => {
+    if (clearLocalVault) {
+      try {
+        window.localStorage.removeItem(`studyos_vault_v1_${profile.id}`);
+      } catch {
+        // Ignore storage access errors
+      }
+    }
+    await cleanupBrowserPushBeforeSignOut();
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    window.location.assign("/login");
+  };
 
   const handleExportBackup = async () => {
     if (isExporting) return;
@@ -150,9 +165,7 @@ export function AccountSecurityTab({
         return;
       }
 
-      const supabase = createClient();
-      await supabase.auth.signOut();
-      window.location.assign("/login");
+      await performClientSignOut(true);
     } catch {
       onBanner({
         type: "error",
@@ -167,9 +180,7 @@ export function AccountSecurityTab({
     if (isSigningOut) return;
     setIsSigningOut(true);
     try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-      window.location.assign("/login");
+      await performClientSignOut(false);
     } catch {
       setIsSigningOut(false);
     }

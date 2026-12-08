@@ -18,6 +18,7 @@ import {
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast-provider";
 import { createTaskAction } from "@/lib/actions/tasks";
+import { getDateKeyInTimeZone } from "@/lib/date-utils";
 import type { WorkspaceAnalyticsData } from "@/lib/queries/analytics";
 import type { SubjectColor } from "@/types";
 import { cn } from "@/lib/utils";
@@ -61,12 +62,10 @@ function formatClock(date: Date): string {
   });
 }
 
-function getTodayISO(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+function deterministicJitter(seed: number, index: number): number {
+  const x = Math.sin((index + 1) * 12.9898 + seed * 78.233) * 43758.5453;
+  const frac = x - Math.floor(x);
+  return Math.round((frac - 0.5) * 90);
 }
 
 export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
@@ -76,14 +75,6 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
   const [availableHours, setAvailableHours] = React.useState<number>(3);
   const [shuffleSeed, setShuffleSeed] = React.useState<number>(0);
   const [isSyncingTasks, setIsSyncingTasks] = React.useState(false);
-
-  const subjectIdByName = React.useMemo(() => {
-    const map = new Map<string, string>();
-    for (const s of data.subjectBreakdown) {
-      map.set(s.name, s.id);
-    }
-    return map;
-  }, [data.subjectBreakdown]);
 
   const generatedPlan = React.useMemo<GeneratedStudyBlock[]>(() => {
     const totalBudgetMinutes = availableHours * 60;
@@ -117,9 +108,7 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
               ? "Tomorrow"
               : `${exam.daysLeft}d left`,
         durationMinutes: blockMins,
-        subjectId: exam.subjectName
-          ? (subjectIdByName.get(exam.subjectName) ?? null)
-          : null,
+        subjectId: exam.subjectId,
         subjectName: exam.subjectName,
         color: exam.subjectColor ?? "rose",
         score,
@@ -127,7 +116,7 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
     }
 
     // 2. Score Pending Priority Tasks
-    const todayStr = getTodayISO();
+    const todayStr = getDateKeyInTimeZone(new Date());
     for (const task of data.priorityTasks) {
       let score =
         task.priority === "high" ? 115 : task.priority === "medium" ? 85 : 60;
@@ -151,9 +140,7 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
           : "Action Item",
         reasonTag: tag,
         durationMinutes: task.priority === "high" ? 45 : 35,
-        subjectId: task.subjectName
-          ? (subjectIdByName.get(task.subjectName) ?? null)
-          : null,
+        subjectId: task.subjectId,
         subjectName: task.subjectName,
         color: task.subjectColor ?? "amber",
         score,
@@ -215,19 +202,22 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
       );
     }
 
-    // Sort by score with gentle shuffle variation when user clicks Regenerate
-    const sorted = [...rawCandidates].sort((a, b) => {
-      if (shuffleSeed === 0) return b.score - a.score;
-      const jitterA = ((a.title.length * 13 + shuffleSeed * 7) % 19) - 9;
-      const jitterB = ((b.title.length * 13 + shuffleSeed * 7) % 19) - 9;
-      return b.score + jitterB - (a.score + jitterA);
-    });
+    // Sort by score with noticeable deterministic variation when user clicks Regenerate
+    const sorted = rawCandidates
+      .map((item, idx) => ({
+        item,
+        effectiveScore:
+          shuffleSeed === 0
+            ? item.score
+            : item.score + deterministicJitter(shuffleSeed, idx),
+      }))
+      .sort((a, b) => b.effectiveScore - a.effectiveScore)
+      .map((entry) => entry.item);
 
-    // Allocate blocks within available time budget + insert 10m breaks
+    // Allocate both study blocks AND 10m recovery breaks within totalBudgetMinutes
     const blocks: GeneratedStudyBlock[] = [];
-    let usedStudyMinutes = 0;
+    let usedTotalMinutes = 0;
     let cursorTime = new Date();
-    // Round start time to next 5-minute mark
     const remMins = cursorTime.getMinutes() % 5;
     if (remMins !== 0) {
       cursorTime = new Date(cursorTime.getTime() + (5 - remMins) * 60000);
@@ -236,12 +226,12 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
     let candidateIdx = 0;
     let guard = 0;
 
-    while (usedStudyMinutes < totalBudgetMinutes && guard < 12) {
+    while (usedTotalMinutes < totalBudgetMinutes && guard < 12) {
       guard += 1;
       const item = sorted[candidateIdx % sorted.length];
       candidateIdx += 1;
 
-      const remainingBudget = totalBudgetMinutes - usedStudyMinutes;
+      const remainingBudget = totalBudgetMinutes - usedTotalMinutes;
       const blockDuration = Math.min(item.durationMinutes, remainingBudget);
       if (blockDuration < 15) break;
 
@@ -266,11 +256,11 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
         color: item.color,
       });
 
-      usedStudyMinutes += blockDuration;
+      usedTotalMinutes += blockDuration;
       cursorTime = endDate;
 
-      // Insert a 10-minute recovery break if more study time remains
-      if (usedStudyMinutes < totalBudgetMinutes) {
+      // Insert a 10m recovery break only if >=15m of study budget stays after break
+      if (usedTotalMinutes + 10 + 15 <= totalBudgetMinutes) {
         const breakStart = formatClock(cursorTime);
         const breakEnd = new Date(cursorTime.getTime() + 10 * 60000);
         blocks.push({
@@ -286,6 +276,7 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
           subjectName: null,
           color: "emerald",
         });
+        usedTotalMinutes += 10;
         cursorTime = breakEnd;
       }
     }
@@ -296,7 +287,6 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
     data.upcomingExams,
     data.priorityTasks,
     data.subjectBreakdown,
-    subjectIdByName,
     shuffleSeed,
   ]);
 
@@ -305,17 +295,37 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
     [generatedPlan],
   );
 
+  const totalStudyMinutes = React.useMemo(
+    () => studyBlocksOnly.reduce((sum, b) => sum + b.durationMinutes, 0),
+    [studyBlocksOnly],
+  );
+
   const handleSavePlanToTasks = async () => {
     if (isSyncingTasks || studyBlocksOnly.length === 0) return;
 
     setIsSyncingTasks(true);
-    const todayStr = getTodayISO();
+    const todayStr = getDateKeyInTimeZone(new Date());
+    const existingNormalized = new Set(
+      data.priorityTasks.map((t) => t.title.trim().toLowerCase()),
+    );
+
     let createdCount = 0;
+    let skippedDuplicates = 0;
 
     try {
       for (const block of studyBlocksOnly) {
+        const taskTitle = `${block.title} (${block.durationMinutes}m)`;
+        const rawLower = block.title.trim().toLowerCase();
+        if (
+          existingNormalized.has(taskTitle.toLowerCase()) ||
+          existingNormalized.has(rawLower)
+        ) {
+          skippedDuplicates += 1;
+          continue;
+        }
+
         const res = await createTaskAction({
-          title: `${block.title} (${block.durationMinutes}m)`,
+          title: taskTitle,
           description: `Smart Plan slot: ${block.startTimeLabel} – ${block.endTimeLabel} • ${block.subtitle}`,
           subjectId: block.subjectId,
           dueDate: todayStr,
@@ -323,6 +333,7 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
         });
         if (res.success) {
           createdCount += 1;
+          existingNormalized.add(taskTitle.toLowerCase());
         }
       }
 
@@ -332,6 +343,12 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
           "success",
         );
         router.refresh();
+        onClose();
+      } else if (skippedDuplicates > 0) {
+        showToast(
+          "Matching study tasks are already queued in your Tasks list.",
+          "success",
+        );
         onClose();
       } else {
         showToast("Unable to add blocks to tasks right now.", "error");
@@ -358,7 +375,7 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
           <div className="flex items-center gap-2">
             <Clock className="h-4 w-4 text-cyan-300" />
             <span className="text-xs font-medium text-slate-300">
-              Study Time Today:
+              Study Window Today:
             </span>
           </div>
 
@@ -486,7 +503,8 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
           <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
             <Sparkles className="h-3.5 w-3.5 text-violet-300" />
             <span>
-              {studyBlocksOnly.length} focus blocks ({availableHours}h total)
+              {studyBlocksOnly.length} focus blocks ({totalStudyMinutes}m focus
+              in {availableHours}h window)
             </span>
           </span>
 

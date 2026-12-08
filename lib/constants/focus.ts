@@ -5,6 +5,19 @@ export interface StudySessionItem {
   startedAt: string; // ISO timestamp
 }
 
+export interface FocusSummaryStats {
+  focusedTodayMinutes: number;
+  focusedWeekMinutes: number;
+  totalSessionsCount: number;
+}
+
+export interface FocusDefaults {
+  defaultFocusMinutes: number;
+  defaultBreakMinutes: number;
+  strictLockdownDefault: boolean;
+  alarmSoundEnabled: boolean;
+}
+
 export interface FocusPreset {
   id: "pomodoro" | "deep" | "sprint" | "break";
   label: string;

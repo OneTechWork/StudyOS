@@ -15,6 +15,7 @@ import type { SubjectColor } from "@/types";
 import { cn } from "@/lib/utils";
 import { signOutAction } from "@/lib/actions/auth";
 import { NAV_ITEMS } from "./nav-config";
+import { cleanupBrowserPushBeforeSignOut } from "./push-notifications-context";
 import type { WorkspaceUser, GlobalSearchItem } from "./user-context";
 
 export interface SidebarProps {
@@ -71,26 +72,6 @@ export function Sidebar({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  React.useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        if (collapsed) {
-          onExpandSidebar();
-          window.setTimeout(() => {
-            searchInputRef.current?.focus();
-            setSearchFocused(true);
-          }, 160);
-        } else {
-          searchInputRef.current?.focus();
-          setSearchFocused(true);
-        }
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [collapsed, onExpandSidebar]);
-
   const filteredSearchResults = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
@@ -116,6 +97,7 @@ export function Sidebar({
 
   const handleSignOut = () => {
     startSignOutTransition(async () => {
+      await cleanupBrowserPushBeforeSignOut();
       await signOutAction();
     });
   };
@@ -140,7 +122,7 @@ export function Sidebar({
         collapsed ? "lg:w-[68px]" : "lg:w-[244px]",
       )}
     >
-      {/* Top Glowing Purple Brand Emblem (33397.jpg Top Squircle) */}
+      {/* Top Glowing Purple Brand Emblem */}
       <div
         className={cn(
           "relative flex shrink-0 items-center pt-4 pb-2",
@@ -216,9 +198,9 @@ export function Sidebar({
               }}
               placeholder="Search..."
               aria-label="Search subjects, tasks, and exams"
-              className="h-9 w-full rounded-xl border border-white/10 bg-white/[0.04] pl-8 pr-10 text-xs text-white placeholder:text-slate-500 transition-all focus:border-violet-400/60 focus:bg-white/[0.08] focus:shadow-[0_0_18px_rgba(139,92,246,0.28)] focus:outline-none"
+              className="h-9 w-full rounded-xl border border-white/10 bg-white/[0.04] pl-8 pr-8 text-xs text-white placeholder:text-slate-500 transition-all focus:border-violet-400/60 focus:bg-white/[0.08] focus:shadow-[0_0_18px_rgba(139,92,246,0.28)] focus:outline-none"
             />
-            {searchQuery ? (
+            {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
@@ -227,10 +209,6 @@ export function Sidebar({
               >
                 <X className="h-3.5 w-3.5" />
               </button>
-            ) : (
-              <span className="pointer-events-none absolute right-2 rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9px] text-slate-400">
-                ⌘K
-              </span>
             )}
           </div>
 
@@ -273,7 +251,7 @@ export function Sidebar({
         </div>
       )}
 
-      {/* Centered Glass Navigation Icons (33397.jpg & 33405.jpg Core Rail) */}
+      {/* Centered Glass Navigation Icons */}
       <nav
         aria-label="Main workspace navigation"
         className={cn(
@@ -333,7 +311,7 @@ export function Sidebar({
         </ul>
       </nav>
 
-      {/* Bottom Utility Rail: Settings + Monogram Avatar + Logout (33397.jpg & 33405.jpg Footer) */}
+      {/* Bottom Utility Rail: Settings + Monogram Avatar + Logout */}
       <div
         className={cn(
           "mt-auto flex flex-col border-t border-white/[0.08] py-3.5",

@@ -96,37 +96,70 @@ export function DashboardOverview({ data }: DashboardOverviewProps) {
   }, [data.subjectBreakdown]);
 
   const donutSegments: DonutSegment[] = React.useMemo(() => {
-    if (data.subjectBreakdown.length === 0) {
+    const generalHours =
+      Math.round((data.generalStudyMinutesThisWeek / 60) * 10) / 10;
+    const totalSubjectLogged = data.subjectBreakdown.reduce(
+      (acc, s) => acc + s.loggedHoursThisWeek,
+      0,
+    );
+    const totalLogged = totalSubjectLogged + generalHours;
+
+    if (data.subjectBreakdown.length === 0 && generalHours <= 0) {
       return [
         { name: "No Subjects", value: 1, percent: 100, colorHex: "#334155" },
       ];
     }
 
-    const totalLogged = data.subjectBreakdown.reduce(
-      (acc, s) => acc + s.loggedHoursThisWeek,
-      0,
-    );
-    const totalTarget = data.subjectBreakdown.reduce(
-      (acc, s) => acc + Math.max(0.5, s.targetHoursPerWeek),
-      0,
-    );
+    const rawSlices: Array<{ name: string; value: number; colorHex: string }> =
+      totalLogged > 0
+        ? [
+            ...data.subjectBreakdown
+              .filter((s) => s.loggedHoursThisWeek > 0)
+              .map((s) => ({
+                name: s.name,
+                value: s.loggedHoursThisWeek,
+                colorHex: getSubjectHexColor(s.color),
+              })),
+            ...(generalHours > 0
+              ? [
+                  {
+                    name: "General Study",
+                    value: generalHours,
+                    colorHex: "#64748b",
+                  },
+                ]
+              : []),
+          ].sort((a, b) => b.value - a.value)
+        : data.subjectBreakdown
+            .map((s) => ({
+              name: s.name,
+              value: Math.max(0.5, s.targetHoursPerWeek),
+              colorHex: getSubjectHexColor(s.color),
+            }))
+            .sort((a, b) => b.value - a.value);
 
-    return data.subjectBreakdown.slice(0, 4).map((subj) => {
-      const basis =
-        totalLogged > 0
-          ? subj.loggedHoursThisWeek
-          : Math.max(0.5, subj.targetHoursPerWeek);
-      const denom = totalLogged > 0 ? totalLogged : totalTarget;
-      const pct = denom > 0 ? Math.round((basis / denom) * 100) : 0;
+    const consolidated =
+      rawSlices.length > 4
+        ? [
+            ...rawSlices.slice(0, 4),
+            {
+              name: "Other",
+              value: rawSlices
+                .slice(4)
+                .reduce((sum, item) => sum + item.value, 0),
+              colorHex: "#64748b",
+            },
+          ]
+        : rawSlices;
 
-      return {
-        name: subj.name,
-        value: Math.max(0.1, basis),
-        percent: pct,
-        colorHex: getSubjectHexColor(subj.color),
-      };
-    });
-  }, [data.subjectBreakdown]);
+    const denom = consolidated.reduce((sum, item) => sum + item.value, 0);
+    return consolidated.map((item) => ({
+      name: item.name,
+      value: Math.max(0.1, item.value),
+      percent: denom > 0 ? Math.round((item.value / denom) * 100) : 0,
+      colorHex: item.colorHex,
+    }));
+  }, [data.subjectBreakdown, data.generalStudyMinutesThisWeek]);
 
   const liveHighlight = React.useMemo(() => {
     if (data.upcomingExams.length > 0) {
@@ -300,7 +333,7 @@ export function DashboardOverview({ data }: DashboardOverviewProps) {
                 {data.overdueTasksCount} overdue deadline
               </span>
             ) : (
-              `${data.completedTasksCount} completed this week`
+              `${data.completedTasksCount} completed total`
             )}
           </p>
         </div>
@@ -654,7 +687,9 @@ export function DashboardOverview({ data }: DashboardOverviewProps) {
             <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-white/[0.08] p-0.5">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-violet-500 to-fuchsia-500 shadow-[0_0_16px_rgba(168,85,247,0.8)] transition-all duration-500"
-                style={{ width: `${Math.max(4, weeklyGoalPercent)}%` }}
+                style={{
+                  width: `${weeklyGoalPercent > 0 ? Math.max(4, weeklyGoalPercent) : 0}%`,
+                }}
               />
             </div>
           </div>

@@ -25,6 +25,22 @@ export default function ResetPasswordPage() {
   const [isSuccess, setIsSuccess] = React.useState(false);
   const [isUpdating, setIsUpdating] = React.useState(false);
 
+  React.useEffect(() => {
+    let active = true;
+    const supabase = createClient();
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      if (!data.session) {
+        setError(
+          "No active password reset session found. Please open the reset link from your email or request a new one.",
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleUpdatePassword = async (
     event: React.FormEvent<HTMLFormElement>,
   ) => {

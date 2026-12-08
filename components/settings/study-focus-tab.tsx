@@ -51,6 +51,20 @@ export function StudyFocusTab({ profile, onBanner }: StudyFocusTabProps) {
   );
   const [isSaving, setIsSaving] = React.useState(false);
 
+  React.useEffect(() => {
+    setDailyGoalHours(profile.dailyGoalHours);
+    setDefaultFocusMinutes(profile.defaultFocusMinutes);
+    setDefaultBreakMinutes(profile.defaultBreakMinutes);
+    setStrictLockdownDefault(profile.strictLockdownDefault);
+    setAlarmSoundEnabled(profile.alarmSoundEnabled);
+  }, [
+    profile.dailyGoalHours,
+    profile.defaultFocusMinutes,
+    profile.defaultBreakMinutes,
+    profile.strictLockdownDefault,
+    profile.alarmSoundEnabled,
+  ]);
+
   const isDirty =
     dailyGoalHours !== profile.dailyGoalHours ||
     defaultFocusMinutes !== profile.defaultFocusMinutes ||

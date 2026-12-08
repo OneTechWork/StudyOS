@@ -91,6 +91,11 @@ export function playTestAlarmChime() {
     if (!AudioCtx) return;
 
     const ctx = new AudioCtx();
+    window.setTimeout(() => {
+      if (ctx.state !== "closed") {
+        void ctx.close().catch(() => null);
+      }
+    }, 1000);
     const now = ctx.currentTime;
     [880, 1046.5, 1318.5].forEach((freq, idx) => {
       const start = now + idx * 0.15;

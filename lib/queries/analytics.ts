@@ -1,4 +1,12 @@
 import { createClient } from "@/lib/supabase/server";
+import { getServerRequestTimeZone } from "@/lib/timezone-server";
+import {
+  addDaysToDateKey,
+  getDateKeyInTimeZone,
+  getDayAndMonthLabels,
+  getDaysDifferenceFromKeys,
+  getStartOfWeekInfo,
+} from "@/lib/date-utils";
 import type { Subject, SubjectColor, TaskPriority, TaskStatus } from "@/types";
 import type {
   ExamRow,
@@ -44,6 +52,7 @@ export interface TodayClassItem {
 
 export interface DashboardTaskItem {
   id: string;
+  subjectId: string | null;
   title: string;
   dueDate: string | null;
   priority: TaskPriority;
@@ -54,6 +63,7 @@ export interface DashboardTaskItem {
 
 export interface DashboardExamItem {
   id: string;
+  subjectId: string | null;
   title: string;
   examDate: string;
   startTime: string | null;
@@ -67,6 +77,7 @@ export interface DashboardExamItem {
 export interface WorkspaceAnalyticsData {
   studentName: string;
   className: string;
+  dailyGoalHours: number;
   focusedTodayMinutes: number;
   focusedWeekMinutes: number;
   totalFocusedMinutesAllTime: number;
@@ -108,46 +119,24 @@ function normalizeColor(color: string): SubjectColor {
     : "violet";
 }
 
-function toLocalDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function getStartOfCurrentWeek(): Date {
-  const now = new Date();
-  const day = now.getDay(); // 0 = Sun, 1 = Mon
-  const diffToMonday = day === 0 ? -6 : 1 - day;
-  const monday = new Date(now);
-  monday.setHours(0, 0, 0, 0);
-  monday.setDate(now.getDate() + diffToMonday);
-  return monday;
-}
-
-function getTodayMondayIndex(): number {
-  const jsDay = new Date().getDay();
-  return jsDay === 0 ? 6 : jsDay - 1;
-}
-
-function computeStudyStreak(activeDateKeys: Set<string>, today: Date): number {
+function computeStudyStreak(
+  activeDateKeys: Set<string>,
+  todayKey: string,
+): number {
   if (activeDateKeys.size === 0) return 0;
 
-  const cursor = new Date(today);
-  cursor.setHours(0, 0, 0, 0);
-
-  const todayKey = toLocalDateKey(cursor);
-  if (!activeDateKeys.has(todayKey)) {
-    cursor.setDate(cursor.getDate() - 1);
-    if (!activeDateKeys.has(toLocalDateKey(cursor))) {
+  let cursorKey = todayKey;
+  if (!activeDateKeys.has(cursorKey)) {
+    cursorKey = addDaysToDateKey(todayKey, -1);
+    if (!activeDateKeys.has(cursorKey)) {
       return 0;
     }
   }
 
   let streak = 0;
-  while (activeDateKeys.has(toLocalDateKey(cursor))) {
+  while (activeDateKeys.has(cursorKey)) {
     streak += 1;
-    cursor.setDate(cursor.getDate() - 1);
+    cursorKey = addDaysToDateKey(cursorKey, -1);
   }
   return streak;
 }
@@ -160,9 +149,10 @@ function computeBestStreak(activeDateKeys: Set<string>): number {
   let current = 1;
 
   for (let i = 1; i < sortedKeys.length; i += 1) {
-    const prevMs = new Date(`${sortedKeys[i - 1]}T00:00:00`).getTime();
-    const currMs = new Date(`${sortedKeys[i]}T00:00:00`).getTime();
-    const diffDays = Math.round((currMs - prevMs) / (1000 * 60 * 60 * 24));
+    const diffDays = getDaysDifferenceFromKeys(
+      sortedKeys[i],
+      sortedKeys[i - 1],
+    );
 
     if (diffDays === 1) {
       current += 1;
@@ -176,26 +166,21 @@ function computeBestStreak(activeDateKeys: Set<string>): number {
 }
 
 function buildTrailingDays(
-  now: Date,
+  todayKey: string,
   count: number,
   minutesMap?: Map<string, number>,
   sessionsMap?: Map<string, number>,
 ): DailyStudyPoint[] {
   const points: DailyStudyPoint[] = [];
   for (let offset = count - 1; offset >= 0; offset -= 1) {
-    const d = new Date(now);
-    d.setHours(0, 0, 0, 0);
-    d.setDate(now.getDate() - offset);
-    const dateKey = toLocalDateKey(d);
+    const dateKey = addDaysToDateKey(todayKey, -offset);
+    const { dayLabel, fullDateLabel } = getDayAndMonthLabels(dateKey);
     const mins = minutesMap?.get(dateKey) ?? 0;
 
     points.push({
       dateKey,
-      dayLabel: d.toLocaleDateString("en-US", { weekday: "short" }),
-      fullDateLabel: d.toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-      }),
+      dayLabel,
+      fullDateLabel,
       minutes: mins,
       hours: Math.round((mins / 60) * 10) / 10,
       sessionsCount: sessionsMap?.get(dateKey) ?? 0,
@@ -205,41 +190,42 @@ function buildTrailingDays(
 }
 
 export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsData> {
-  const supabase = await createClient();
+  const [supabase, timeZone] = await Promise.all([
+    createClient(),
+    getServerRequestTimeZone(),
+  ]);
+
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   const now = new Date();
-  const todayKey = toLocalDateKey(now);
-  const weekStart = getStartOfCurrentWeek();
-  const weekStartMs = weekStart.getTime();
-  const todayMondayIdx = getTodayMondayIndex();
+  const todayKey = getDateKeyInTimeZone(now, timeZone);
+  const { mondayDateKey, weekStartMs } = getStartOfWeekInfo(now, timeZone);
+  const todayMondayIdx = getDaysDifferenceFromKeys(todayKey, mondayDateKey);
 
   const emptyCurrentWeek: DailyStudyPoint[] = [];
   for (let i = 0; i < 7; i += 1) {
-    const d = new Date(weekStart);
-    d.setDate(weekStart.getDate() + i);
+    const dateKey = addDaysToDateKey(mondayDateKey, i);
+    const { dayLabel, fullDateLabel } = getDayAndMonthLabels(dateKey);
     emptyCurrentWeek.push({
-      dateKey: toLocalDateKey(d),
-      dayLabel: d.toLocaleDateString("en-US", { weekday: "short" }),
-      fullDateLabel: d.toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-      }),
+      dateKey,
+      dayLabel,
+      fullDateLabel,
       minutes: 0,
       hours: 0,
       sessionsCount: 0,
     });
   }
 
-  const emptyLast14Days = buildTrailingDays(now, 14);
-  const emptyLast90Days = buildTrailingDays(now, 90);
+  const emptyLast14Days = buildTrailingDays(todayKey, 14);
+  const emptyLast90Days = buildTrailingDays(todayKey, 90);
 
   if (!user) {
     return {
       studentName: "Student",
       className: "",
+      dailyGoalHours: 5,
       focusedTodayMinutes: 0,
       focusedWeekMinutes: 0,
       totalFocusedMinutesAllTime: 0,
@@ -277,7 +263,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
   ] = await Promise.all([
     supabase
       .from("profiles")
-      .select("id, full_name, class_name")
+      .select("id, full_name, class_name, daily_goal_hours")
       .eq("id", user.id)
       .maybeSingle(),
     supabase
@@ -319,7 +305,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
 
   const profile = profileRes.data as Pick<
     ProfileRow,
-    "full_name" | "class_name"
+    "full_name" | "class_name" | "daily_goal_hours"
   > | null;
   const studentName =
     profile?.full_name?.trim() ||
@@ -327,6 +313,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
       ? user.user_metadata.full_name
       : "Student");
   const className = profile?.class_name?.trim() || "";
+  const dailyGoalHours = Math.max(1, Number(profile?.daily_goal_hours ?? 5));
 
   const subjectRows = (subjectsRes.data ?? []) as SubjectRow[];
   const subjectMap = new Map<string, Subject>();
@@ -342,7 +329,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
     });
   }
 
-  // Study Sessions Aggregation
+  // Study Sessions Aggregation in User's IANA Timezone
   const sessionRows = (sessionsRes.data ?? []) as Array<{
     id: string;
     subject_id: string | null;
@@ -370,7 +357,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
 
     const startedDate = new Date(session.started_at);
     if (!Number.isNaN(startedDate.getTime())) {
-      const dateKey = toLocalDateKey(startedDate);
+      const dateKey = getDateKeyInTimeZone(startedDate, timeZone);
       activeDateKeys.add(dateKey);
       minutesByDateKey.set(
         dateKey,
@@ -417,20 +404,20 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
   });
 
   const last14Days = buildTrailingDays(
-    now,
+    todayKey,
     14,
     minutesByDateKey,
     sessionsCountByDateKey,
   );
   const last90Days = buildTrailingDays(
-    now,
+    todayKey,
     90,
     minutesByDateKey,
     sessionsCountByDateKey,
   );
   const activeDaysLast90 = last90Days.filter((d) => d.minutes > 0).length;
 
-  const studyStreakDays = computeStudyStreak(activeDateKeys, now);
+  const studyStreakDays = computeStudyStreak(activeDateKeys, todayKey);
   const bestStreakDays = Math.max(
     studyStreakDays,
     computeBestStreak(activeDateKeys),
@@ -516,6 +503,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
       const subj = t.subject_id ? subjectMap.get(t.subject_id) : undefined;
       return {
         id: t.id,
+        subjectId: t.subject_id ?? null,
         title: t.title,
         dueDate: t.due_date,
         priority: t.priority,
@@ -527,19 +515,18 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
 
   // Exams Metrics & Upcoming List
   const examRows = (examsRes.data ?? []) as ExamRow[];
-  const todayMidnightMs = new Date(`${todayKey}T00:00:00`).getTime();
 
   const upcomingExamsAll: DashboardExamItem[] = examRows
     .filter((e) => e.exam_date >= todayKey)
     .map((e) => {
       const subj = e.subject_id ? subjectMap.get(e.subject_id) : undefined;
-      const examMs = new Date(`${e.exam_date}T00:00:00`).getTime();
       const daysLeft = Math.max(
         0,
-        Math.round((examMs - todayMidnightMs) / (1000 * 60 * 60 * 24)),
+        getDaysDifferenceFromKeys(e.exam_date, todayKey),
       );
       return {
         id: e.id,
+        subjectId: e.subject_id ?? null,
         title: e.title,
         examDate: e.exam_date,
         startTime: e.start_time ? String(e.start_time).slice(0, 5) : null,
@@ -596,6 +583,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
   return {
     studentName,
     className,
+    dailyGoalHours,
     focusedTodayMinutes,
     focusedWeekMinutes,
     totalFocusedMinutesAllTime,

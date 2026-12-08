@@ -36,6 +36,7 @@ import { useToast } from "@/components/ui/toast-provider";
 export interface ExamsManagerProps {
   subjects: Subject[];
   exams: StudyExam[];
+  examAlertDays?: number;
 }
 
 const DOT_GLOW_CLASSES: Record<SubjectColor, string> = {
@@ -71,7 +72,7 @@ function formatExamDateLabel(examDate: string): string {
   });
 }
 
-function getCountdownPill(daysLeft: number): {
+function getCountdownPill(daysLeft: number, alertDays = 7): {
   label: string;
   className: string;
   boxBorder: string;
@@ -103,7 +104,7 @@ function getCountdownPill(daysLeft: number): {
       numberColor: "text-rose-300",
     };
   }
-  if (daysLeft <= 7) {
+  if (daysLeft <= alertDays) {
     return {
       label: `In ${daysLeft} days`,
       className:
@@ -121,7 +122,7 @@ function getCountdownPill(daysLeft: number): {
   };
 }
 
-export function ExamsManager({ subjects, exams }: ExamsManagerProps) {
+export function ExamsManager({ subjects, exams, examAlertDays = 7 }: ExamsManagerProps) {
   const router = useRouter();
   const { showToast } = useToast();
   const todayStr = React.useMemo(() => getTodayDateString(), []);
@@ -134,6 +135,7 @@ export function ExamsManager({ subjects, exams }: ExamsManagerProps) {
   const [modalOpen, setModalOpen] = React.useState(false);
   const [editingExam, setEditingExam] = React.useState<StudyExam | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [editingHasChapters, setEditingHasChapters] = React.useState(false);
   const [modalError, setModalError] = React.useState<string | null>(null);
 
   const [checklistExam, setChecklistExam] = React.useState<StudyExam | null>(
@@ -201,12 +203,14 @@ export function ExamsManager({ subjects, exams }: ExamsManagerProps) {
 
   const handleOpenAdd = () => {
     setEditingExam(null);
+    setEditingHasChapters(false);
     setModalError(null);
     setModalOpen(true);
   };
 
   const handleOpenEdit = (exam: StudyExam) => {
     const parsed = parseExamSyllabus(exam.syllabusNotes);
+    setEditingHasChapters(parsed.chapters.length > 0);
     setEditingExam({
       ...exam,
       syllabusNotes: parsed.notes,
@@ -234,6 +238,7 @@ export function ExamsManager({ subjects, exams }: ExamsManagerProps) {
 
       setModalOpen(false);
       setEditingExam(null);
+    setEditingHasChapters(false);
       showToast(
         editingExam
           ? `Updated "${values.title}".`
@@ -525,7 +530,7 @@ export function ExamsManager({ subjects, exams }: ExamsManagerProps) {
               ? (DOT_GLOW_CLASSES[subject.color] ?? DOT_GLOW_CLASSES.violet)
               : null;
             const daysLeft = getDaysDifference(exam.examDate, todayStr);
-            const countdown = getCountdownPill(daysLeft);
+            const countdown = getCountdownPill(daysLeft, examAlertDays);
             const isUpdatingThis = updatingReadinessId === exam.id;
 
             const parsedSyllabus = parseExamSyllabus(exam.syllabusNotes);
@@ -547,7 +552,7 @@ export function ExamsManager({ subjects, exams }: ExamsManagerProps) {
                 className={cn(
                   "glass-card flex flex-col justify-between rounded-2xl p-5",
                   daysLeft >= 0 &&
-                    daysLeft <= 3 &&
+                    daysLeft <= examAlertDays &&
                     "border-amber-400/45 shadow-[0_22px_54px_rgba(0,0,0,0.58),0_0_34px_rgba(245,158,11,0.18)]",
                   daysLeft < 0 && "opacity-75",
                 )}
@@ -785,6 +790,7 @@ export function ExamsManager({ subjects, exams }: ExamsManagerProps) {
         }}
         subjects={subjects}
         editingExam={editingExam}
+        hasSyncedChapters={editingHasChapters}
         isSubmitting={isSubmitting}
         errorMessage={modalError}
         onSubmit={handleSaveExam}

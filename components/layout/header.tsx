@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   Search,
   Bell,
@@ -18,9 +18,9 @@ import type { SubjectColor } from "@/types";
 import { cn } from "@/lib/utils";
 import { signOutAction } from "@/lib/actions/auth";
 import {
-  savePushSubscriptionAction,
-  markAllNotificationsReadAction,
-} from "@/lib/actions/notifications";
+  cleanupBrowserPushBeforeSignOut,
+  usePushNotifications,
+} from "./push-notifications-context";
 import type {
   WorkspaceUser,
   GlobalSearchItem,
@@ -54,34 +54,26 @@ const AVATAR_RING_CLASSES: Record<SubjectColor, string> = {
   cyan: "bg-cyan-500/20 border-cyan-400/50 text-cyan-100 shadow-[0_0_14px_rgba(6,182,212,0.35)]",
 };
 
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; i += 1) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
-}
-
-export function Header({ user, searchItems, notifications }: HeaderProps) {
+export function Header({ user, searchItems }: HeaderProps) {
   const pathname = usePathname();
-  const router = useRouter();
+  const {
+    pushEnabled,
+    isMutatingPush,
+    pushStatusText,
+    notifications,
+    unreadCount,
+    enablePush,
+    disablePush,
+    markNotificationRead,
+    markAllRead,
+  } = usePushNotifications();
 
   // Search State
   const [searchQuery, setSearchQuery] = React.useState("");
   const [searchFocused, setSearchFocused] = React.useState(false);
 
-  // Notification & Push State
+  // Notification & Profile Dropdown State
   const [notificationsOpen, setNotificationsOpen] = React.useState(false);
-  const [pushEnabled, setPushEnabled] = React.useState(false);
-  const [isEnablingPush, setIsEnablingPush] = React.useState(false);
-  const [pushStatusText, setPushStatusText] = React.useState<string | null>(
-    null,
-  );
-
-  // Profile Menu State
   const [profileOpen, setProfileOpen] = React.useState(false);
   const [isPendingSignOut, startSignOutTransition] = React.useTransition();
 
@@ -90,38 +82,11 @@ export function Header({ user, searchItems, notifications }: HeaderProps) {
   const notificationRef = React.useRef<HTMLDivElement>(null);
   const profileRef = React.useRef<HTMLDivElement>(null);
 
-  // Register Service Worker & Check Existing Push Subscription
-  React.useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      !("serviceWorker" in navigator) ||
-      !("PushManager" in window)
-    ) {
-      return;
-    }
-
-    let active = true;
-    void (async () => {
-      try {
-        const reg = await navigator.serviceWorker.register("/sw.js");
-        const existingSub = await reg.pushManager.getSubscription();
-        if (active && existingSub && Notification.permission === "granted") {
-          setPushEnabled(true);
-        }
-      } catch {
-        // Ignore SW registration error on unsupported environments
-      }
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Keyboard shortcut Ctrl+K / Cmd+K for search
+  // Keyboard shortcut Ctrl+K / Cmd+K for desktop search (avoids competing with Sidebar)
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (window.innerWidth < 1024) return;
         event.preventDefault();
         searchInputRef.current?.focus();
         setSearchFocused(true);
@@ -166,94 +131,6 @@ export function Header({ user, searchItems, notifications }: HeaderProps) {
       .slice(0, 8);
   }, [searchItems, searchQuery]);
 
-  const unreadCount = React.useMemo(
-    () => notifications.filter((n) => !n.isRead).length,
-    [notifications],
-  );
-
-  const handleEnableLockScreenPush = async () => {
-    if (isEnablingPush) return;
-
-    if (
-      typeof window === "undefined" ||
-      !("serviceWorker" in navigator) ||
-      !("PushManager" in window) ||
-      !("Notification" in window)
-    ) {
-      setPushStatusText(
-        "This browser does not support push alerts. Open in Chrome/Edge or Add to Home Screen.",
-      );
-      return;
-    }
-
-    const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-    if (!vapidPublicKey) {
-      setPushStatusText("Push configuration missing on server.");
-      return;
-    }
-
-    setPushStatusText(null);
-    setIsEnablingPush(true);
-
-    try {
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") {
-        setPushStatusText(
-          "Notification permission blocked. Allow notifications in browser site settings.",
-        );
-        setIsEnablingPush(false);
-        return;
-      }
-
-      const registration = await navigator.serviceWorker.register("/sw.js");
-      await navigator.serviceWorker.ready;
-
-      let subscription = await registration.pushManager.getSubscription();
-      if (!subscription) {
-        const appServerKey = urlBase64ToUint8Array(vapidPublicKey);
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: appServerKey.buffer as ArrayBuffer,
-        });
-      }
-
-      const jsonSub = subscription.toJSON();
-      if (!jsonSub.endpoint || !jsonSub.keys?.p256dh || !jsonSub.keys?.auth) {
-        setPushStatusText("Unable to read browser push keys.");
-        setIsEnablingPush(false);
-        return;
-      }
-
-      const saveRes = await savePushSubscriptionAction({
-        endpoint: jsonSub.endpoint,
-        keys: {
-          p256dh: jsonSub.keys.p256dh,
-          auth: jsonSub.keys.auth,
-        },
-        userAgent: navigator.userAgent,
-      });
-
-      if (!saveRes.success) {
-        setPushStatusText(saveRes.error ?? "Failed to save subscription.");
-      } else {
-        setPushEnabled(true);
-        setPushStatusText("Lock-screen alerts active on this device.");
-        router.refresh();
-      }
-    } catch {
-      setPushStatusText(
-        "Push setup failed. Ensure HTTPS permission is allowed.",
-      );
-    } finally {
-      setIsEnablingPush(false);
-    }
-  };
-
-  const handleMarkAllRead = async () => {
-    await markAllNotificationsReadAction();
-    router.refresh();
-  };
-
   const initials =
     user.fullName
       .split(" ")
@@ -268,6 +145,7 @@ export function Header({ user, searchItems, notifications }: HeaderProps) {
 
   const handleSignOut = () => {
     startSignOutTransition(async () => {
+      await cleanupBrowserPushBeforeSignOut();
       await signOutAction();
     });
   };
@@ -415,7 +293,7 @@ export function Header({ user, searchItems, notifications }: HeaderProps) {
                   {unreadCount > 0 && (
                     <button
                       type="button"
-                      onClick={() => void handleMarkAllRead()}
+                      onClick={() => void markAllRead()}
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-violet-300 hover:text-white cursor-pointer"
                     >
                       <CheckCheck className="h-3.5 w-3.5" />
@@ -452,16 +330,26 @@ export function Header({ user, searchItems, notifications }: HeaderProps) {
                     {!pushEnabled ? (
                       <button
                         type="button"
-                        disabled={isEnablingPush}
-                        onClick={() => void handleEnableLockScreenPush()}
+                        disabled={isMutatingPush}
+                        onClick={() => void enablePush()}
                         className="shrink-0 rounded-lg bg-gradient-to-r from-violet-600 to-purple-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow-[0_0_16px_rgba(139,92,246,0.5)] hover:from-violet-500 hover:to-purple-500 disabled:opacity-50 cursor-pointer"
                       >
-                        {isEnablingPush ? "Enabling..." : "Enable"}
+                        {isMutatingPush ? "Enabling..." : "Enable"}
                       </button>
                     ) : (
-                      <span className="shrink-0 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                        Active
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                          Active
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isMutatingPush}
+                          onClick={() => void disablePush()}
+                          className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-rose-400/40 hover:text-rose-200 disabled:opacity-50 cursor-pointer"
+                        >
+                          {isMutatingPush ? "..." : "Disable"}
+                        </button>
+                      </div>
                     )}
                   </div>
 
@@ -484,7 +372,12 @@ export function Header({ user, searchItems, notifications }: HeaderProps) {
                       <li key={item.id}>
                         <Link
                           href={item.url}
-                          onClick={() => setNotificationsOpen(false)}
+                          onClick={() => {
+                            if (!item.isRead) {
+                              void markNotificationRead(item.id);
+                            }
+                            setNotificationsOpen(false);
+                          }}
                           className={cn(
                             "block rounded-xl px-2.5 py-2.5 transition-colors hover:bg-white/[0.06]",
                             !item.isRead && "bg-violet-500/[0.08]",

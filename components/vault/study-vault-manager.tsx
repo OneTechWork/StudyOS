@@ -113,8 +113,9 @@ export function StudyVaultManager({
   const [formBack, setFormBack] = React.useState("");
   const [bulkInput, setBulkInput] = React.useState("");
 
-  // Active Recall Flashcard Study Mode State
+  // Active Recall Flashcard Study Mode State (uses snapshotted IDs so marking mastered never skips next card)
   const [flashcardOpen, setFlashcardOpen] = React.useState(false);
+  const [deckIds, setDeckIds] = React.useState<string[]>([]);
   const [cardIndex, setCardIndex] = React.useState(0);
   const [isFlipped, setIsFlipped] = React.useState(false);
 
@@ -180,6 +181,14 @@ export function StudyVaultManager({
       return true;
     });
   }, [items, subjectFilter, categoryFilter, statusFilter, searchQuery]);
+
+  const flashcardDeck = React.useMemo(() => {
+    if (deckIds.length === 0) return [];
+    const byId = new Map(items.map((item) => [item.id, item]));
+    return deckIds
+      .map((id) => byId.get(id))
+      .filter((item): item is VaultItem => Boolean(item));
+  }, [items, deckIds]);
 
   const practiceCount = React.useMemo(
     () => items.filter((i) => i.status === "practice").length,
@@ -325,6 +334,7 @@ export function StudyVaultManager({
       showToast("Add at least 1 card to start flashcard practice.", "error");
       return;
     }
+    setDeckIds(filteredItems.map((item) => item.id));
     setCardIndex(0);
     setIsFlipped(false);
     setFlashcardOpen(true);
@@ -343,7 +353,7 @@ export function StudyVaultManager({
     showToast("Study Vault backup exported!", "success");
   };
 
-  const activeFlashcard = filteredItems[cardIndex] ?? null;
+  const activeFlashcard = flashcardDeck[cardIndex] ?? null;
 
   return (
     <div className="relative space-y-6">
@@ -920,8 +930,8 @@ export function StudyVaultManager({
         onClose={() => setFlashcardOpen(false)}
         title="Active Recall Flashcards"
         description={
-          filteredItems.length > 0
-            ? `Card ${cardIndex + 1} of ${filteredItems.length} • Click card to flip`
+          flashcardDeck.length > 0
+            ? `Card ${cardIndex + 1} of ${flashcardDeck.length} • Click card to flip`
             : "Flashcard Practice"
         }
       >
@@ -968,10 +978,10 @@ export function StudyVaultManager({
                 </button>
                 <button
                   type="button"
-                  disabled={cardIndex >= filteredItems.length - 1}
+                  disabled={cardIndex >= flashcardDeck.length - 1}
                   onClick={() => {
                     setCardIndex((i) =>
-                      Math.min(filteredItems.length - 1, i + 1),
+                      Math.min(flashcardDeck.length - 1, i + 1),
                     );
                     setIsFlipped(false);
                   }}
@@ -988,7 +998,7 @@ export function StudyVaultManager({
                     if (activeFlashcard.status === "mastered") {
                       handleToggleMastery(activeFlashcard.id);
                     }
-                    if (cardIndex < filteredItems.length - 1) {
+                    if (cardIndex < flashcardDeck.length - 1) {
                       setCardIndex((i) => i + 1);
                       setIsFlipped(false);
                     }
@@ -1004,7 +1014,7 @@ export function StudyVaultManager({
                     if (activeFlashcard.status !== "mastered") {
                       handleToggleMastery(activeFlashcard.id);
                     }
-                    if (cardIndex < filteredItems.length - 1) {
+                    if (cardIndex < flashcardDeck.length - 1) {
                       setCardIndex((i) => i + 1);
                       setIsFlipped(false);
                     } else {
