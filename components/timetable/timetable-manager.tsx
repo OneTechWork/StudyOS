@@ -13,6 +13,7 @@ import {
   BookOpen,
   Loader2,
   Sparkles,
+  Repeat,
 } from "lucide-react";
 import type { Subject, SubjectColor } from "@/types";
 import { cn } from "@/lib/utils";
@@ -20,7 +21,8 @@ import { DAYS_OF_WEEK, type TimetablePeriod } from "@/lib/constants/timetable";
 import {
   createTimetablePeriodAction,
   updateTimetablePeriodAction,
-  deleteTimetablePeriodAction,
+  syncTimetableBatchAction,
+  deleteTimetablePeriodsAction,
 } from "@/lib/actions/timetable";
 import { Modal } from "@/components/ui/modal";
 import {
@@ -72,7 +74,40 @@ function formatDurationLabel(minutes: number): string {
   return mins === 0 ? `${hrs}h` : `${hrs}h ${mins}m`;
 }
 
-export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 }: TimetableManagerProps) {
+function getBatchSignature(period: TimetablePeriod): string {
+  return [
+    period.subjectId,
+    period.startTime,
+    period.endTime,
+    period.topic.trim().toLowerCase(),
+    period.room.trim().toLowerCase(),
+  ].join("|");
+}
+
+function formatDaysShortLabel(days: number[]): string {
+  const sorted = [...days].sort((a, b) => a - b);
+  if (sorted.length === 7) return "Every Day";
+  if (
+    sorted.length === 6 &&
+    sorted[0] === 0 &&
+    sorted[1] === 1 &&
+    sorted[2] === 2 &&
+    sorted[3] === 3 &&
+    sorted[4] === 4 &&
+    sorted[5] === 5
+  ) {
+    return "Mon – Sat";
+  }
+  return sorted
+    .map((d) => DAYS_OF_WEEK.find((day) => day.value === d)?.shortLabel ?? "")
+    .join(", ");
+}
+
+export function TimetableManager({
+  subjects,
+  periods,
+  defaultPeriodMinutes = 60,
+}: TimetableManagerProps) {
   const router = useRouter();
   const { showToast } = useToast();
   const todayIndex = React.useMemo(() => getTodayDayIndex(), []);
@@ -99,6 +134,37 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
     }
     return map;
   }, [subjects]);
+
+  // Group matching weekly slots (same subject, time, topic, room) for smart batch editing/deleting
+  const batchSiblingsMap = React.useMemo(() => {
+    const map = new Map<string, TimetablePeriod[]>();
+    for (const period of periods) {
+      const sig = getBatchSignature(period);
+      const list = map.get(sig) ?? [];
+      list.push(period);
+      map.set(sig, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+    }
+    return map;
+  }, [periods]);
+
+  const editingSiblings = React.useMemo(() => {
+    if (!editingPeriod) return [];
+    return (
+      batchSiblingsMap.get(getBatchSignature(editingPeriod)) ?? [editingPeriod]
+    );
+  }, [editingPeriod, batchSiblingsMap]);
+
+  const deletingSiblings = React.useMemo(() => {
+    if (!deletingPeriod) return [];
+    return (
+      batchSiblingsMap.get(getBatchSignature(deletingPeriod)) ?? [
+        deletingPeriod,
+      ]
+    );
+  }, [deletingPeriod, batchSiblingsMap]);
 
   const totalWeeklyMinutes = periods.reduce(
     (sum, p) => sum + calculateDurationMinutes(p.startTime, p.endTime),
@@ -142,8 +208,33 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
 
     try {
       const result = editingPeriod
-        ? await updateTimetablePeriodAction(editingPeriod.id, values)
-        : await createTimetablePeriodAction(values);
+        ? values.applyToAllBatchDays && editingSiblings.length > 1
+          ? await syncTimetableBatchAction({
+              subjectId: values.subjectId,
+              daysOfWeek: values.daysOfWeek,
+              startTime: values.startTime,
+              endTime: values.endTime,
+              topic: values.topic,
+              room: values.room,
+              existingPeriodIds: editingSiblings.map((s) => s.id),
+            })
+          : await updateTimetablePeriodAction(editingPeriod.id, {
+              subjectId: values.subjectId,
+              dayOfWeek: values.daysOfWeek[0] ?? editingPeriod.dayOfWeek,
+              daysOfWeek: [values.daysOfWeek[0] ?? editingPeriod.dayOfWeek],
+              startTime: values.startTime,
+              endTime: values.endTime,
+              topic: values.topic,
+              room: values.room,
+            })
+        : await createTimetablePeriodAction({
+            subjectId: values.subjectId,
+            daysOfWeek: values.daysOfWeek,
+            startTime: values.startTime,
+            endTime: values.endTime,
+            topic: values.topic,
+            room: values.room,
+          });
 
       if (!result.success) {
         setModalError(result.error ?? "Unable to save class period.");
@@ -153,15 +244,14 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
 
       const subjectName =
         subjectById.get(values.subjectId)?.name ?? "Class period";
-      const dayLabel =
-        DAYS_OF_WEEK.find((d) => d.value === values.dayOfWeek)?.label ?? "";
+      const daysSummary = formatDaysShortLabel(values.daysOfWeek);
 
       setModalOpen(false);
       setEditingPeriod(null);
       showToast(
         editingPeriod
-          ? `Updated ${subjectName} on ${dayLabel}.`
-          : `Added ${subjectName} on ${dayLabel} (${values.startTime} – ${values.endTime}).`,
+          ? `Updated ${subjectName} (${daysSummary}).`
+          : `Scheduled ${subjectName} on ${daysSummary} (${values.startTime} – ${values.endTime}).`,
         "success",
       );
       router.refresh();
@@ -172,17 +262,27 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
     }
   };
 
-  const handleConfirmDelete = async () => {
+  const handleConfirmDelete = async (deleteAllBatchDays: boolean) => {
     if (!deletingPeriod || isDeleting) return;
 
     setIsDeleting(true);
 
     try {
-      const result = await deleteTimetablePeriodAction(deletingPeriod.id);
+      const targetIds =
+        deleteAllBatchDays && deletingSiblings.length > 1
+          ? deletingSiblings.map((s) => s.id)
+          : [deletingPeriod.id];
+
+      const result = await deleteTimetablePeriodsAction(targetIds);
       if (!result.success) {
         showToast(result.error ?? "Unable to delete class period.", "error");
       } else {
-        showToast("Class period removed from your timetable.", "success");
+        showToast(
+          targetIds.length > 1
+            ? `Removed all ${targetIds.length} weekly slots for this batch.`
+            : "Class period removed from your timetable.",
+          "success",
+        );
         router.refresh();
       }
     } catch {
@@ -221,12 +321,12 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
             </h1>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300 shadow-[0_0_16px_rgba(52,211,153,0.22)]">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
-              Synced
+              Auto-Repeats Weekly
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Plan your weekly class schedule and focused study blocks across
-            Monday through Sunday.
+            Set your classes &amp; coaching batches once (Mon–Sat or custom
+            days) — repeats every week with automatic reminders.
           </p>
         </div>
 
@@ -237,7 +337,7 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
             className="inline-flex h-10 items-center justify-center gap-2 rounded-2xl border border-violet-300/45 bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600 px-4 text-xs font-semibold text-white shadow-[0_0_26px_rgba(139,92,246,0.58),inset_0_1px_1px_rgba(255,255,255,0.35)] transition-all hover:scale-[1.02] hover:shadow-[0_0_34px_rgba(167,139,250,0.8)] cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            <span>Add Class Period</span>
+            <span>Add Class / Batch</span>
           </button>
         )}
       </div>
@@ -259,7 +359,7 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
             </div>
           </div>
           <p className="mt-3 text-[11px] font-medium text-violet-300">
-            Scheduled blocks across the week
+            Active every week automatically
           </p>
         </div>
 
@@ -278,7 +378,7 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
             </div>
           </div>
           <p className="mt-3 text-[11px] font-medium text-cyan-300">
-            Total weekly classroom &amp; study hours
+            Total weekly classroom &amp; batch hours
           </p>
         </div>
 
@@ -316,7 +416,7 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
           </h2>
           <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-400">
             Every timetable period links to one of your subjects. Create your
-            subjects first, then schedule your weekly periods here.
+            subjects first, then schedule your weekly batches here.
           </p>
           <Link
             href="/subjects"
@@ -401,8 +501,8 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
                 No classes scheduled yet
               </h2>
               <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-400">
-                Add your daily lecture or self-study periods to build a
-                structured weekly schedule.
+                Add your coaching batch or study slot once for Mon–Sat and
+                StudyOS will repeat it every week with on-time reminders.
               </p>
               <button
                 type="button"
@@ -410,7 +510,7 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
                 className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-2xl border border-violet-300/45 bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600 px-4 text-xs font-semibold text-white shadow-[0_0_24px_rgba(139,92,246,0.55)] transition-all hover:scale-[1.02] cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
-                <span>Add First Class Period</span>
+                <span>Add First Class / Batch</span>
               </button>
             </div>
           ) : (
@@ -483,6 +583,10 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
                             period.startTime,
                             period.endTime,
                           );
+                          const siblings =
+                            batchSiblingsMap.get(getBatchSignature(period)) ??
+                            [];
+                          const isMultiDay = siblings.length > 1;
 
                           return (
                             <li
@@ -491,7 +595,7 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <span
                                       className={cn(
                                         "h-2.5 w-2.5 shrink-0 rounded-full",
@@ -513,7 +617,7 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
                                     )}
                                   </div>
 
-                                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
                                     <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-cyan-300">
                                       <Clock className="h-3 w-3" />
                                       {period.startTime} – {period.endTime}
@@ -521,6 +625,14 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
                                     <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-slate-300">
                                       {formatDurationLabel(durationMins)}
                                     </span>
+                                    {isMultiDay && (
+                                      <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-violet-200">
+                                        <Repeat className="h-2.5 w-2.5 text-violet-300" />
+                                        {formatDaysShortLabel(
+                                          siblings.map((s) => s.dayOfWeek),
+                                        )}
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
 
@@ -587,6 +699,7 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
         }}
         subjects={subjects}
         editingPeriod={editingPeriod}
+        siblingDays={editingSiblings.map((s) => s.dayOfWeek)}
         defaultDayOfWeek={defaultDay}
         defaultPeriodMinutes={defaultPeriodMinutes}
         isSubmitting={isSubmitting}
@@ -594,18 +707,18 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
         onSubmit={handleSavePeriod}
       />
 
-      {/* Delete Confirmation Modal */}
+      {/* Delete Confirmation Modal (Single Day vs All Batch Days) */}
       <Modal
         open={Boolean(deletingPeriod)}
         onClose={() => {
           if (!isDeleting) setDeletingPeriod(null);
         }}
         title="Remove Class Period"
-        description="This permanently deletes the scheduled period from your timetable."
+        description="Choose whether to remove this slot from one day or the entire weekly batch."
       >
         <div className="space-y-4">
           <p className="text-xs leading-relaxed text-slate-300">
-            Are you sure you want to remove{" "}
+            Remove{" "}
             <span className="font-semibold text-white">
               {deletingPeriod
                 ? (subjectById.get(deletingPeriod.subjectId)?.name ??
@@ -617,34 +730,56 @@ export function TimetableManager({ subjects, periods, defaultPeriodMinutes = 60 
                 {" "}
                 ({deletingPeriod.startTime} – {deletingPeriod.endTime})
               </>
-            )}{" "}
-            from your weekly timetable?
+            )}
+            ?
           </p>
 
-          <div className="flex items-center justify-end gap-2.5 border-t border-white/[0.08] pt-4">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.08] pt-4">
             <button
               type="button"
               disabled={isDeleting}
               onClick={() => setDeletingPeriod(null)}
-              className="inline-flex h-9 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] px-4 text-xs font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-50 cursor-pointer"
+              className="inline-flex h-9 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 text-xs font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-50 cursor-pointer"
             >
               Cancel
             </button>
+
             <button
               type="button"
               disabled={isDeleting}
-              onClick={handleConfirmDelete}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-rose-400/45 bg-gradient-to-r from-rose-600 to-pink-600 px-4 text-xs font-semibold text-white shadow-[0_0_20px_rgba(244,63,94,0.45)] transition-all hover:from-rose-500 hover:to-pink-500 disabled:opacity-50 cursor-pointer"
+              onClick={() => handleConfirmDelete(false)}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/15 px-3.5 text-xs font-semibold text-rose-200 transition-all hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
             >
               {isDeleting ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Removing...</span>
-                </>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                "Remove Period"
+                `Only ${
+                  deletingPeriod
+                    ? (DAYS_OF_WEEK.find(
+                        (d) => d.value === deletingPeriod.dayOfWeek,
+                      )?.shortLabel ?? "This Day")
+                    : "This Day"
+                }`
               )}
             </button>
+
+            {deletingSiblings.length > 1 && (
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => handleConfirmDelete(true)}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-400/45 bg-gradient-to-r from-rose-600 to-pink-600 px-3.5 text-xs font-semibold text-white shadow-[0_0_20px_rgba(244,63,94,0.45)] transition-all hover:from-rose-500 hover:to-pink-500 disabled:opacity-50 cursor-pointer"
+              >
+                {isDeleting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Removing...</span>
+                  </>
+                ) : (
+                  `All ${deletingSiblings.length} Days`
+                )}
+              </button>
+            )}
           </div>
         </div>
       </Modal>

@@ -8,6 +8,8 @@ export interface StudyTask {
   dueDate: string | null; // YYYY-MM-DD
   priority: TaskPriority;
   status: TaskStatus;
+  repeatDays: number[] | null; // 0 = Mon ... 6 = Sun
+  lastCompletedDate: string | null; // YYYY-MM-DD
   createdAt: string;
 }
 

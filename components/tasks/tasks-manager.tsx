@@ -13,6 +13,7 @@ import {
   Filter,
   Clock,
   Sparkles,
+  Repeat,
 } from "lucide-react";
 import type { Subject, SubjectColor, TaskPriority, TaskStatus } from "@/types";
 import { cn } from "@/lib/utils";
@@ -32,6 +33,8 @@ export interface TasksManagerProps {
   tasks: StudyTask[];
 }
 
+type TasksFilterTab = "all" | "pending" | "permanent" | "completed";
+
 const DOT_GLOW_CLASSES: Record<SubjectColor, string> = {
   violet: "bg-violet-400 shadow-[0_0_8px_#a78bfa]",
   blue: "bg-sky-400 shadow-[0_0_8px_#38bdf8]",
@@ -41,6 +44,8 @@ const DOT_GLOW_CLASSES: Record<SubjectColor, string> = {
   cyan: "bg-cyan-400 shadow-[0_0_8px_#22d3ee]",
 };
 
+const SHORT_DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
 function getTodayDateString(): string {
   const now = new Date();
   const year = now.getFullYear();
@@ -49,9 +54,64 @@ function getTodayDateString(): string {
   return `${year}-${month}-${day}`;
 }
 
+function getTodayMondayIndex(): number {
+  // JS getDay(): 0=Sun..6=Sat -> StudyOS: 0=Mon..6=Sun
+  return (new Date().getDay() + 6) % 7;
+}
+
+function isRecurringTask(task: StudyTask): boolean {
+  return Array.isArray(task.repeatDays) && task.repeatDays.length > 0;
+}
+
+function isTaskCompletedForToday(task: StudyTask, todayStr: string): boolean {
+  if (isRecurringTask(task)) {
+    return task.lastCompletedDate === todayStr;
+  }
+  return task.status === "completed";
+}
+
+function isTaskScheduledToday(
+  task: StudyTask,
+  todayMondayIdx: number,
+): boolean {
+  if (!isRecurringTask(task)) return true;
+  return task.repeatDays!.includes(todayMondayIdx);
+}
+
+function formatRepeatBadge(days: number[]): string {
+  const sorted = [...days].sort((a, b) => a - b);
+  if (sorted.length === 7) return "Every Day";
+  if (
+    sorted.length === 6 &&
+    sorted[0] === 0 &&
+    sorted[1] === 1 &&
+    sorted[2] === 2 &&
+    sorted[3] === 3 &&
+    sorted[4] === 4 &&
+    sorted[5] === 5
+  ) {
+    return "Mon – Sat";
+  }
+  return sorted.map((idx) => SHORT_DAY_NAMES[idx] ?? "").join(", ");
+}
+
+function getNextScheduledDayLabel(
+  days: number[],
+  todayMondayIdx: number,
+): string {
+  const sorted = [...days].sort((a, b) => a - b);
+  for (let offset = 1; offset <= 7; offset += 1) {
+    const candidate = (todayMondayIdx + offset) % 7;
+    if (sorted.includes(candidate)) {
+      return offset === 1 ? "Tomorrow" : SHORT_DAY_NAMES[candidate];
+    }
+  }
+  return "Next week";
+}
+
 function getDueDateMeta(
   dueDate: string | null,
-  status: TaskStatus,
+  isCompleted: boolean,
   todayStr: string,
 ): {
   label: string;
@@ -60,7 +120,7 @@ function getDueDateMeta(
 } | null {
   if (!dueDate) return null;
 
-  if (status === "completed") {
+  if (isCompleted) {
     const parsed = new Date(`${dueDate}T00:00:00`);
     return {
       label: parsed.toLocaleDateString("en-US", {
@@ -120,11 +180,10 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
   const router = useRouter();
   const { showToast } = useToast();
   const todayStr = React.useMemo(() => getTodayDateString(), []);
+  const todayMondayIdx = React.useMemo(() => getTodayMondayIndex(), []);
 
   // Filters
-  const [statusFilter, setStatusFilter] = React.useState<"all" | TaskStatus>(
-    "all",
-  );
+  const [statusFilter, setStatusFilter] = React.useState<TasksFilterTab>("all");
   const [priorityFilter, setPriorityFilter] = React.useState<
     "all" | TaskPriority
   >("all");
@@ -152,19 +211,46 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
     return map;
   }, [subjects]);
 
-  const pendingCount = tasks.filter((t) => t.status === "pending").length;
-  const completedCount = tasks.filter((t) => t.status === "completed").length;
-  const dueOrOverdueCount = tasks.filter(
+  const pendingTodayCount = tasks.filter(
     (t) =>
-      t.status === "pending" && t.dueDate !== null && t.dueDate <= todayStr,
+      !isTaskCompletedForToday(t, todayStr) &&
+      isTaskScheduledToday(t, todayMondayIdx),
   ).length;
+
+  const permanentCount = tasks.filter((t) => isRecurringTask(t)).length;
+
+  const completedCount = tasks.filter((t) =>
+    isTaskCompletedForToday(t, todayStr),
+  ).length;
+
+  const dueOrRoutineTodayCount = tasks.filter((t) => {
+    if (isTaskCompletedForToday(t, todayStr)) return false;
+    if (isRecurringTask(t)) return isTaskScheduledToday(t, todayMondayIdx);
+    return t.dueDate !== null && t.dueDate <= todayStr;
+  }).length;
 
   const filteredTasks = React.useMemo(() => {
     return tasks.filter((task) => {
-      if (statusFilter !== "all" && task.status !== statusFilter) return false;
-      if (priorityFilter !== "all" && task.priority !== priorityFilter)
+      const doneToday = isTaskCompletedForToday(task, todayStr);
+      const recurring = isRecurringTask(task);
+      const scheduledToday = isTaskScheduledToday(task, todayMondayIdx);
+
+      if (statusFilter === "pending" && (doneToday || !scheduledToday)) {
         return false;
-      if (subjectFilter === "general" && task.subjectId !== null) return false;
+      }
+      if (statusFilter === "permanent" && !recurring) {
+        return false;
+      }
+      if (statusFilter === "completed" && !doneToday) {
+        return false;
+      }
+
+      if (priorityFilter !== "all" && task.priority !== priorityFilter) {
+        return false;
+      }
+      if (subjectFilter === "general" && task.subjectId !== null) {
+        return false;
+      }
       if (
         subjectFilter !== "all" &&
         subjectFilter !== "general" &&
@@ -174,7 +260,14 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
       }
       return true;
     });
-  }, [tasks, statusFilter, priorityFilter, subjectFilter]);
+  }, [
+    tasks,
+    statusFilter,
+    priorityFilter,
+    subjectFilter,
+    todayStr,
+    todayMondayIdx,
+  ]);
 
   const handleOpenAdd = () => {
     setEditingTask(null);
@@ -195,9 +288,10 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
     setModalError(null);
 
     try {
+      const payload = { ...values, clientDate: todayStr };
       const result = editingTask
-        ? await updateTaskAction(editingTask.id, values)
-        : await createTaskAction(values);
+        ? await updateTaskAction(editingTask.id, payload)
+        : await createTaskAction(payload);
 
       if (!result.success) {
         setModalError(result.error ?? "Unable to save task.");
@@ -210,7 +304,9 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
       showToast(
         editingTask
           ? `Updated "${values.title}".`
-          : `Added "${values.title}" to your tasks.`,
+          : values.repeatDays && values.repeatDays.length > 0
+            ? `Added permanent homework "${values.title}".`
+            : `Added "${values.title}" to your tasks.`,
         "success",
       );
       router.refresh();
@@ -224,12 +320,16 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
   const handleToggleStatus = async (task: StudyTask) => {
     if (togglingTaskId) return;
 
-    const nextStatus: TaskStatus =
-      task.status === "completed" ? "pending" : "completed";
+    const currentlyDone = isTaskCompletedForToday(task, todayStr);
+    const nextStatus: TaskStatus = currentlyDone ? "pending" : "completed";
     setTogglingTaskId(task.id);
 
     try {
-      const result = await toggleTaskStatusAction(task.id, nextStatus);
+      const result = await toggleTaskStatusAction(
+        task.id,
+        nextStatus,
+        todayStr,
+      );
       if (!result.success) {
         showToast(result.error ?? "Unable to update task status.", "error");
       } else {
@@ -292,7 +392,7 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Manage daily assignments, problem sets, and revision checklists.
+            Manage one-time deadlines and auto-resetting daily/weekly homework.
           </p>
         </div>
 
@@ -302,7 +402,7 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
           className="inline-flex h-10 items-center justify-center gap-2 rounded-2xl border border-violet-300/45 bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600 px-4 text-xs font-semibold text-white shadow-[0_0_26px_rgba(139,92,246,0.58),inset_0_1px_1px_rgba(255,255,255,0.35)] transition-all hover:scale-[1.02] hover:shadow-[0_0_34px_rgba(167,139,250,0.8)] cursor-pointer"
         >
           <Plus className="h-4 w-4" />
-          <span>Add Task</span>
+          <span>Add Homework / Task</span>
         </button>
       </div>
 
@@ -312,10 +412,10 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-slate-300/90">
-                Pending Tasks
+                Pending Today
               </p>
               <p className="mt-2 font-mono text-2xl font-bold tracking-tight text-white tabular-nums sm:text-3xl">
-                {pendingCount}
+                {pendingTodayCount}
               </p>
             </div>
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-violet-300/45 bg-gradient-to-br from-violet-500/35 to-purple-600/25 text-violet-300 shadow-[0_0_22px_rgba(139,92,246,0.5)]">
@@ -323,7 +423,9 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
             </div>
           </div>
           <p className="mt-3 text-[11px] font-medium text-violet-300">
-            Active homework &amp; study items
+            {permanentCount > 0
+              ? `Includes ${permanentCount} permanent routine${permanentCount > 1 ? "s" : ""}`
+              : "Active homework & study items"}
           </p>
         </div>
 
@@ -331,15 +433,15 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-slate-300/90">
-                Due Today / Overdue
+                Today&apos;s Focus Queue
               </p>
               <p
                 className={cn(
                   "mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums sm:text-3xl",
-                  dueOrOverdueCount > 0 ? "text-amber-300" : "text-white",
+                  dueOrRoutineTodayCount > 0 ? "text-amber-300" : "text-white",
                 )}
               >
-                {dueOrOverdueCount}
+                {dueOrRoutineTodayCount}
               </p>
             </div>
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-pink-300/40 bg-gradient-to-br from-pink-500/35 to-amber-500/20 text-pink-300 shadow-[0_0_20px_rgba(236,72,153,0.42)]">
@@ -347,9 +449,9 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
             </div>
           </div>
           <p className="mt-3 text-[11px] font-medium text-pink-300">
-            {dueOrOverdueCount > 0
-              ? "Needs immediate attention"
-              : "No urgent deadlines"}
+            {dueOrRoutineTodayCount > 0
+              ? "Due deadlines & today's routines"
+              : "All today's targets clear"}
           </p>
         </div>
 
@@ -366,7 +468,7 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
             </div>
           </div>
           <p className="mt-3 text-[11px] font-medium text-emerald-300">
-            Finished assignments logged
+            Finished &amp; checked off today
           </p>
         </div>
       </div>
@@ -379,7 +481,12 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
             {(
               [
                 { id: "all", label: "All", count: tasks.length },
-                { id: "pending", label: "Pending", count: pendingCount },
+                { id: "pending", label: "Pending", count: pendingTodayCount },
+                {
+                  id: "permanent",
+                  label: "Permanent",
+                  count: permanentCount,
+                },
                 { id: "completed", label: "Completed", count: completedCount },
               ] as const
             ).map((tab) => {
@@ -390,12 +497,15 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
                   type="button"
                   onClick={() => setStatusFilter(tab.id)}
                   className={cn(
-                    "inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer",
+                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer",
                     isActive
                       ? "border-violet-400/55 bg-gradient-to-r from-violet-600/85 to-purple-600/75 text-white shadow-[0_0_18px_rgba(139,92,246,0.48)]"
                       : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:border-violet-400/35 hover:bg-white/[0.07] hover:text-white",
                   )}
                 >
+                  {tab.id === "permanent" && (
+                    <Repeat className="h-3 w-3 text-cyan-300" />
+                  )}
                   <span>{tab.label}</span>
                   <span
                     className={cn(
@@ -473,8 +583,8 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
             No homework or tasks yet
           </h2>
           <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-400">
-            Add your assignments, lab reports, and revision goals with due dates
-            and priority levels.
+            Add one-time assignments or set permanent daily/weekly homework
+            routines that auto-reset every day.
           </p>
           <button
             type="button"
@@ -482,7 +592,7 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
             className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-2xl border border-violet-300/45 bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600 px-4 text-xs font-semibold text-white shadow-[0_0_24px_rgba(139,92,246,0.55)] transition-all hover:scale-[1.02] cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            <span>Add First Task</span>
+            <span>Add First Homework</span>
           </button>
         </div>
       ) : filteredTasks.length === 0 ? (
@@ -519,8 +629,12 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
               ? (DOT_GLOW_CLASSES[subject.color] ?? DOT_GLOW_CLASSES.violet)
               : null;
             const priorityMeta = PRIORITY_PILL_MAP[task.priority];
-            const dueMeta = getDueDateMeta(task.dueDate, task.status, todayStr);
-            const isCompleted = task.status === "completed";
+            const recurring = isRecurringTask(task);
+            const isCompleted = isTaskCompletedForToday(task, todayStr);
+            const scheduledToday = isTaskScheduledToday(task, todayMondayIdx);
+            const dueMeta = !recurring
+              ? getDueDateMeta(task.dueDate, isCompleted, todayStr)
+              : null;
             const isToggling = togglingTaskId === task.id;
 
             return (
@@ -529,6 +643,7 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
                 className={cn(
                   "glass-subcard group flex items-start justify-between gap-3 rounded-xl px-4 py-3.5 transition-all hover:border-violet-400/35",
                   isCompleted && "opacity-65",
+                  recurring && !scheduledToday && !isCompleted && "opacity-75",
                 )}
               >
                 {/* Left: Glowing Checkbox + Task Details */}
@@ -567,6 +682,13 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
                         {task.title}
                       </p>
 
+                      {recurring && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.2)]">
+                          <Repeat className="h-2.5 w-2.5 text-cyan-300" />
+                          <span>{formatRepeatBadge(task.repeatDays!)}</span>
+                        </span>
+                      )}
+
                       <span
                         className={cn(
                           "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase",
@@ -592,31 +714,62 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
                       </p>
                     )}
 
-                    {dueMeta && (
+                    {recurring ? (
                       <div className="mt-2 flex items-center gap-1.5 text-[11px]">
-                        <Calendar
+                        <Repeat
                           className={cn(
                             "h-3 w-3",
-                            dueMeta.isOverdue
-                              ? "text-rose-400"
-                              : dueMeta.isDueToday
-                                ? "text-amber-300"
-                                : "text-cyan-300/80",
+                            isCompleted
+                              ? "text-emerald-400"
+                              : scheduledToday
+                                ? "text-cyan-300"
+                                : "text-slate-400",
                           )}
                         />
                         <span
                           className={cn(
-                            "font-mono",
-                            dueMeta.isOverdue
-                              ? "font-semibold text-rose-400"
-                              : dueMeta.isDueToday
-                                ? "font-semibold text-amber-300"
-                                : "text-slate-300",
+                            "font-medium",
+                            isCompleted
+                              ? "text-emerald-300"
+                              : scheduledToday
+                                ? "text-cyan-200/90"
+                                : "text-slate-400",
                           )}
                         >
-                          {dueMeta.label}
+                          {isCompleted
+                            ? `Done today • Resets ${getNextScheduledDayLabel(task.repeatDays!, todayMondayIdx)}`
+                            : scheduledToday
+                              ? "Scheduled today • Auto-resets after completion"
+                              : `Off today • Next scheduled: ${getNextScheduledDayLabel(task.repeatDays!, todayMondayIdx)}`}
                         </span>
                       </div>
+                    ) : (
+                      dueMeta && (
+                        <div className="mt-2 flex items-center gap-1.5 text-[11px]">
+                          <Calendar
+                            className={cn(
+                              "h-3 w-3",
+                              dueMeta.isOverdue
+                                ? "text-rose-400"
+                                : dueMeta.isDueToday
+                                  ? "text-amber-300"
+                                  : "text-cyan-300/80",
+                            )}
+                          />
+                          <span
+                            className={cn(
+                              "font-mono",
+                              dueMeta.isOverdue
+                                ? "font-semibold text-rose-400"
+                                : dueMeta.isDueToday
+                                  ? "font-semibold text-amber-300"
+                                  : "text-slate-300",
+                            )}
+                          >
+                            {dueMeta.label}
+                          </span>
+                        </div>
+                      )
                     )}
                   </div>
                 </div>
@@ -654,6 +807,7 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
         }}
         subjects={subjects}
         editingTask={editingTask}
+        todayStr={todayStr}
         isSubmitting={isSubmitting}
         errorMessage={modalError}
         onSubmit={handleSaveTask}

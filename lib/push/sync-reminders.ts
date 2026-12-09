@@ -22,6 +22,38 @@ export interface SyncSmartRemindersResult {
   sentCount: number;
 }
 
+function getZonedHourAndMinute(
+  date: Date,
+  timeZone: string,
+): { hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+
+  const hourStr = parts.find((p) => p.type === "hour")?.value ?? "0";
+  const minuteStr = parts.find((p) => p.type === "minute")?.value ?? "0";
+  const hour = Number(hourStr) % 24;
+  const minute = Number(minuteStr) || 0;
+  return { hour, minute };
+}
+
+function timeToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.slice(0, 5).split(":").map(Number);
+  return (Number(h) || 0) * 60 + (Number(m) || 0);
+}
+
+function formatTime12h(hhmm: string): string {
+  const [hRaw, mRaw] = hhmm.slice(0, 5).split(":").map(Number);
+  const h = Number(hRaw) || 0;
+  const m = String(Number(mRaw) || 0).padStart(2, "0");
+  const suffix = h >= 12 ? "PM" : "AM";
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return `${hour12}:${m} ${suffix}`;
+}
+
 export async function syncSmartRemindersForUser(
   userId: string,
   options?: SyncSmartRemindersOptions,
@@ -42,6 +74,11 @@ export async function syncSmartRemindersForUser(
 
   const now = new Date();
   const zonedNow = getZonedDateParts(now, safeTimeZone);
+  const { hour: localHour, minute: localMinute } = getZonedHourAndMinute(
+    now,
+    safeTimeZone,
+  );
+  const nowMinutes = localHour * 60 + localMinute;
   const todayKey = zonedNow.dateKey;
   const todayMondayIdx = zonedNow.mondayIndex;
   const todayStartUTCISO = getStartOfDayUTCISO(todayKey, safeTimeZone);
@@ -56,15 +93,15 @@ export async function syncSmartRemindersForUser(
       .order("start_time", { ascending: true }),
     supabase
       .from("tasks")
-      .select("id, title, due_date, priority, status")
+      .select(
+        "id, title, due_date, priority, status, repeat_days, last_completed_date",
+      )
       .eq("user_id", userId)
       .neq("status", "completed")
-      .not("due_date", "is", null)
-      .lte("due_date", todayKey)
-      .order("due_date", { ascending: true }),
+      .order("due_date", { ascending: true, nullsFirst: false }),
     supabase
       .from("timetable")
-      .select("id, start_time, end_time, topic, room")
+      .select("id, start_time, end_time, topic, room, subjects(name)")
       .eq("user_id", userId)
       .eq("day_of_week", todayMondayIdx)
       .order("start_time", { ascending: true }),
@@ -76,7 +113,10 @@ export async function syncSmartRemindersForUser(
   ]);
 
   const alertDays = Math.max(0, Number(profileData?.exam_alert_days ?? 7));
-  const dailyGoalHours = Math.max(1, Number(profileData?.daily_goal_hours ?? 5));
+  const dailyGoalHours = Math.max(
+    1,
+    Number(profileData?.daily_goal_hours ?? 5),
+  );
 
   const pendingNotifications: PushNotificationInput[] = [];
 
@@ -95,7 +135,7 @@ export async function syncSmartRemindersForUser(
         client: supabase,
         userId,
         title: `Exam Alert: ${exam.title}`,
-        body: `Your exam is ${whenLabel}${exam.start_time ? ` at ${String(exam.start_time).slice(0, 5)}` : ""}${exam.room ? ` (${exam.room})` : ""}.`,
+        body: `Your exam is ${whenLabel}${exam.start_time ? ` at ${formatTime12h(String(exam.start_time))}` : ""}${exam.room ? ` (${exam.room})` : ""}.`,
         category: "exam",
         url: "/exams",
         dedupeKey: `exam-${exam.id}-${todayKey}`,
@@ -103,8 +143,28 @@ export async function syncSmartRemindersForUser(
     }
   }
 
-  // 2. Tasks Due Today or Overdue
+  // 2. Tasks Due Today/Overdue + Permanent Homework Scheduled Today
   for (const task of tasksRes.data ?? []) {
+    const isRecurring =
+      Array.isArray(task.repeat_days) && task.repeat_days.length > 0;
+
+    if (isRecurring) {
+      const scheduledToday = task.repeat_days!.includes(todayMondayIdx);
+      const alreadyDoneToday = task.last_completed_date === todayKey;
+      if (!scheduledToday || alreadyDoneToday) continue;
+
+      pendingNotifications.push({
+        client: supabase,
+        userId,
+        title: `Daily Homework: ${task.title}`,
+        body: `Scheduled for today (${task.priority} priority). Tap to mark complete.`,
+        category: "task",
+        url: "/tasks",
+        dedupeKey: `task-${task.id}-${todayKey}`,
+      });
+      continue;
+    }
+
     if (!task.due_date || task.due_date > todayKey) continue;
     const isOverdue = task.due_date < todayKey;
     pendingNotifications.push({
@@ -122,23 +182,65 @@ export async function syncSmartRemindersForUser(
     });
   }
 
-  // 3. Today's Timetable Classes Summary (ordered earliest first)
+  // 3. Today's Timetable: Morning Overview + Individual Batch Alerts (30m before to 10m after start)
   const todayClasses = timetableRes.data ?? [];
   if (todayClasses.length > 0) {
-    const firstSlot = String(todayClasses[0].start_time).slice(0, 5);
+    const firstSlot12h = formatTime12h(String(todayClasses[0].start_time));
     pendingNotifications.push({
       client: supabase,
       userId,
       title: `Today's Schedule (${todayClasses.length} ${todayClasses.length === 1 ? "Class" : "Classes"})`,
-      body: `Your first class starts at ${firstSlot}. Tap to view full timetable.`,
+      body: `Your first class starts at ${firstSlot12h}. Tap to view full timetable.`,
       category: "timetable",
       url: "/timetable",
       dedupeKey: `timetable-${userId}-${todayKey}`,
     });
+
+    for (const slot of todayClasses) {
+      const startStr = String(slot.start_time).slice(0, 5);
+      const endStr = String(slot.end_time).slice(0, 5);
+      const startMins = timeToMinutes(startStr);
+      const diffMins = startMins - nowMinutes;
+
+      // Trigger from 30 minutes before batch start up to 10 minutes after start
+      if (diffMins <= 30 && diffMins >= -10) {
+        const subjectField = slot.subjects as
+          | { name?: string }
+          | Array<{ name?: string }>
+          | null;
+        const subjectName =
+          (Array.isArray(subjectField)
+            ? subjectField[0]?.name
+            : subjectField?.name) || "Class";
+
+        const start12 = formatTime12h(startStr);
+        const end12 = formatTime12h(endStr);
+        const timingHint =
+          diffMins > 1
+            ? `starts in ${diffMins} min`
+            : diffMins >= 0
+              ? "is starting now"
+              : `started at ${start12}`;
+
+        const extraDetails = [slot.topic, slot.room]
+          .filter(Boolean)
+          .join(" • ");
+
+        pendingNotifications.push({
+          client: supabase,
+          userId,
+          title: `${subjectName} Batch (${start12})`,
+          body: `${subjectName} ${timingHint} (${start12} – ${end12})${extraDetails ? ` • ${extraDetails}` : ""}.`,
+          category: "timetable",
+          url: "/timetable",
+          dedupeKey: `timetable-slot-${slot.id}-${todayKey}`,
+        });
+      }
+    }
   }
 
   // 4. Daily Study Goal Check (Evening reminder after 18:00 in user's local timezone)
-  if (zonedNow.hour >= 18) {
+  if (localHour >= 18) {
     const todayMinutes = (sessionsRes.data ?? []).reduce(
       (sum, s) => sum + (Number(s.duration_minutes) || 0),
       0,

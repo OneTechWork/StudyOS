@@ -3,6 +3,11 @@ import type { TaskPriority, TaskStatus } from "@/types";
 import type { TaskRow } from "@/types/database";
 import type { StudyTask } from "@/lib/constants/tasks";
 
+type ExtendedTaskRow = TaskRow & {
+  repeat_days?: number[] | null;
+  last_completed_date?: string | null;
+};
+
 const VALID_PRIORITIES: ReadonlySet<TaskPriority> = new Set([
   "low",
   "medium",
@@ -26,6 +31,23 @@ function normalizeStatus(status: string): TaskStatus {
     : "pending";
 }
 
+function normalizeRepeatDays(raw: unknown): number[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const cleaned = Array.from(
+    new Set(
+      raw.filter(
+        (day): day is number =>
+          typeof day === "number" &&
+          Number.isInteger(day) &&
+          day >= 0 &&
+          day <= 6,
+      ),
+    ),
+  ).sort((a, b) => a - b);
+
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 export async function getUserTasks(): Promise<StudyTask[]> {
   const supabase = await createClient();
   const {
@@ -41,7 +63,7 @@ export async function getUserTasks(): Promise<StudyTask[]> {
   const { data: rows, error } = await supabase
     .from("tasks")
     .select(
-      "id, user_id, subject_id, title, description, due_date, priority, status, created_at, updated_at",
+      "id, user_id, subject_id, title, description, due_date, priority, status, repeat_days, last_completed_date, created_at, updated_at",
     )
     .eq("user_id", user.id)
     .order("status", { ascending: false })
@@ -52,7 +74,7 @@ export async function getUserTasks(): Promise<StudyTask[]> {
     return [];
   }
 
-  return (rows as TaskRow[]).map((row) => ({
+  return (rows as ExtendedTaskRow[]).map((row) => ({
     id: row.id,
     subjectId: row.subject_id,
     title: row.title,
@@ -60,6 +82,11 @@ export async function getUserTasks(): Promise<StudyTask[]> {
     dueDate: row.due_date,
     priority: normalizePriority(row.priority),
     status: normalizeStatus(row.status),
+    repeatDays: normalizeRepeatDays(row.repeat_days),
+    lastCompletedDate:
+      typeof row.last_completed_date === "string"
+        ? row.last_completed_date
+        : null,
     createdAt: row.created_at,
   }));
 }

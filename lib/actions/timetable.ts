@@ -2,15 +2,26 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { DAYS_OF_WEEK } from "@/lib/queries/timetable";
+import { DAYS_OF_WEEK } from "@/lib/constants/timetable";
 
 export interface TimetableMutationInput {
   subjectId: string;
-  dayOfWeek: number;
+  dayOfWeek?: number;
+  daysOfWeek?: number[];
   startTime: string;
   endTime: string;
   topic: string;
   room: string;
+}
+
+export interface TimetableBatchSyncInput {
+  subjectId: string;
+  daysOfWeek: number[];
+  startTime: string;
+  endTime: string;
+  topic: string;
+  room: string;
+  existingPeriodIds: string[];
 }
 
 export interface ActionResult {
@@ -25,12 +36,32 @@ function timeToMinutes(hhmm: string): number {
   return hours * 60 + minutes;
 }
 
+function sanitizeDaysOfWeek(
+  daysOfWeek?: number[],
+  fallbackDay?: number,
+): number[] {
+  const rawList =
+    Array.isArray(daysOfWeek) && daysOfWeek.length > 0
+      ? daysOfWeek
+      : typeof fallbackDay === "number"
+        ? [fallbackDay]
+        : [];
+
+  return Array.from(
+    new Set(
+      rawList
+        .map((d) => Number(d))
+        .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6),
+    ),
+  ).sort((a, b) => a - b);
+}
+
 function validateTimetableInput(input: TimetableMutationInput): {
   valid: boolean;
   error?: string;
   sanitized?: {
     subject_id: string;
-    day_of_week: number;
+    days_of_week: number[];
     start_time: string;
     end_time: string;
     topic: string | null;
@@ -42,9 +73,12 @@ function validateTimetableInput(input: TimetableMutationInput): {
     return { valid: false, error: "Please select a subject for this class." };
   }
 
-  const dayOfWeek = Number(input.dayOfWeek);
-  if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6) {
-    return { valid: false, error: "Please select a valid day of the week." };
+  const daysOfWeek = sanitizeDaysOfWeek(input.daysOfWeek, input.dayOfWeek);
+  if (daysOfWeek.length === 0) {
+    return {
+      valid: false,
+      error: "Please select at least one day of the week.",
+    };
   }
 
   const startTime = input.startTime.trim().slice(0, 5);
@@ -84,7 +118,7 @@ function validateTimetableInput(input: TimetableMutationInput): {
     valid: true,
     sanitized: {
       subject_id: subjectId,
-      day_of_week: dayOfWeek,
+      days_of_week: daysOfWeek,
       start_time: startTime,
       end_time: endTime,
       topic: topic.length > 0 ? topic : null,
@@ -93,33 +127,36 @@ function validateTimetableInput(input: TimetableMutationInput): {
   };
 }
 
-async function findTimeOverlapError(
+async function findTimeOverlapErrorForDays(
   supabase: Awaited<ReturnType<typeof createClient>>,
   userId: string,
-  dayOfWeek: number,
+  daysOfWeek: number[],
   startTime: string,
   endTime: string,
-  excludePeriodId?: string,
+  excludePeriodIds: string[] = [],
 ): Promise<string | null> {
-  let query = supabase
+  const { data: existingSlots } = await supabase
     .from("timetable")
-    .select("id, start_time, end_time, subjects(name)")
+    .select("id, day_of_week, start_time, end_time, subjects(name)")
     .eq("user_id", userId)
-    .eq("day_of_week", dayOfWeek);
+    .in("day_of_week", daysOfWeek);
 
-  if (excludePeriodId) {
-    query = query.neq("id", excludePeriodId);
-  }
-
-  const { data: existingSlots } = await query;
   if (!existingSlots || existingSlots.length === 0) {
     return null;
   }
 
+  const excludedSet = new Set(excludePeriodIds);
   const newStart = timeToMinutes(startTime);
   const newEnd = timeToMinutes(endTime);
 
-  for (const slot of existingSlots) {
+  // Check in chronological day order (Mon -> Sun)
+  const sortedSlots = [...existingSlots].sort(
+    (a, b) => Number(a.day_of_week) - Number(b.day_of_week),
+  );
+
+  for (const slot of sortedSlots) {
+    if (excludedSet.has(slot.id)) continue;
+
     const existingStartStr = String(slot.start_time).slice(0, 5);
     const existingEndStr = String(slot.end_time).slice(0, 5);
     const existingStart = timeToMinutes(existingStartStr);
@@ -134,7 +171,8 @@ async function findTimeOverlapError(
         ? subjectField[0]?.name
         : subjectField?.name;
       const dayLabel =
-        DAYS_OF_WEEK.find((d) => d.value === dayOfWeek)?.label ?? "that day";
+        DAYS_OF_WEEK.find((d) => d.value === Number(slot.day_of_week))?.label ??
+        "that day";
 
       return `Time conflict on ${dayLabel}: overlaps with ${subjectName || "another class"} (${existingStartStr} – ${existingEndStr}).`;
     }
@@ -164,7 +202,6 @@ export async function createTimetablePeriodAction(
     };
   }
 
-  // Verify the selected subject belongs to the current user
   const { data: ownedSubject } = await supabase
     .from("subjects")
     .select("id")
@@ -179,10 +216,10 @@ export async function createTimetablePeriodAction(
     };
   }
 
-  const overlapError = await findTimeOverlapError(
+  const overlapError = await findTimeOverlapErrorForDays(
     supabase,
     user.id,
-    validation.sanitized.day_of_week,
+    validation.sanitized.days_of_week,
     validation.sanitized.start_time,
     validation.sanitized.end_time,
   );
@@ -191,10 +228,17 @@ export async function createTimetablePeriodAction(
     return { success: false, error: overlapError };
   }
 
-  const { error } = await supabase.from("timetable").insert({
+  const rowsToInsert = validation.sanitized.days_of_week.map((dayOfWeek) => ({
     user_id: user.id,
-    ...validation.sanitized,
-  });
+    subject_id: validation.sanitized!.subject_id,
+    day_of_week: dayOfWeek,
+    start_time: validation.sanitized!.start_time,
+    end_time: validation.sanitized!.end_time,
+    topic: validation.sanitized!.topic,
+    room: validation.sanitized!.room,
+  }));
+
+  const { error } = await supabase.from("timetable").insert(rowsToInsert);
 
   if (error) {
     return {
@@ -217,6 +261,89 @@ export async function updateTimetablePeriodAction(
   }
 
   const validation = validateTimetableInput(input);
+  if (!validation.valid || !validation.sanitized) {
+    return { success: false, error: validation.error };
+  }
+
+  const targetDay = validation.sanitized.days_of_week[0];
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      success: false,
+      error: "Your session has expired. Please sign in again.",
+    };
+  }
+
+  const { data: ownedSubject } = await supabase
+    .from("subjects")
+    .select("id")
+    .eq("id", validation.sanitized.subject_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!ownedSubject) {
+    return {
+      success: false,
+      error: "Selected subject was not found in your account.",
+    };
+  }
+
+  const overlapError = await findTimeOverlapErrorForDays(
+    supabase,
+    user.id,
+    [targetDay],
+    validation.sanitized.start_time,
+    validation.sanitized.end_time,
+    [periodId],
+  );
+
+  if (overlapError) {
+    return { success: false, error: overlapError };
+  }
+
+  const { error } = await supabase
+    .from("timetable")
+    .update({
+      subject_id: validation.sanitized.subject_id,
+      day_of_week: targetDay,
+      start_time: validation.sanitized.start_time,
+      end_time: validation.sanitized.end_time,
+      topic: validation.sanitized.topic,
+      room: validation.sanitized.room,
+    })
+    .eq("id", periodId)
+    .eq("user_id", user.id);
+
+  if (error) {
+    return {
+      success: false,
+      error: "Unable to update class period. Please try again.",
+    };
+  }
+
+  revalidatePath("/timetable");
+  revalidatePath("/dashboard");
+  return { success: true };
+}
+
+export async function syncTimetableBatchAction(
+  input: TimetableBatchSyncInput,
+): Promise<ActionResult> {
+  const validation = validateTimetableInput({
+    subjectId: input.subjectId,
+    daysOfWeek: input.daysOfWeek,
+    startTime: input.startTime,
+    endTime: input.endTime,
+    topic: input.topic,
+    room: input.room,
+  });
+
   if (!validation.valid || !validation.sanitized) {
     return { success: false, error: validation.error };
   }
@@ -248,30 +375,107 @@ export async function updateTimetablePeriodAction(
     };
   }
 
-  const overlapError = await findTimeOverlapError(
+  const existingIds = Array.from(
+    new Set(input.existingPeriodIds.filter(Boolean)),
+  );
+  const overlapError = await findTimeOverlapErrorForDays(
     supabase,
     user.id,
-    validation.sanitized.day_of_week,
+    validation.sanitized.days_of_week,
     validation.sanitized.start_time,
     validation.sanitized.end_time,
-    periodId,
+    existingIds,
   );
 
   if (overlapError) {
     return { success: false, error: overlapError };
   }
 
-  const { error } = await supabase
-    .from("timetable")
-    .update(validation.sanitized)
-    .eq("id", periodId)
-    .eq("user_id", user.id);
+  // Fetch existing sibling periods belonging to this user
+  const { data: existingRows } =
+    existingIds.length > 0
+      ? await supabase
+          .from("timetable")
+          .select("id, day_of_week")
+          .eq("user_id", user.id)
+          .in("id", existingIds)
+      : { data: [] };
 
-  if (error) {
-    return {
-      success: false,
-      error: "Unable to update class period. Please try again.",
-    };
+  const targetDaySet = new Set(validation.sanitized.days_of_week);
+  const existingByDay = new Map<number, string>();
+  const idsToDelete: string[] = [];
+
+  for (const row of existingRows ?? []) {
+    const day = Number(row.day_of_week);
+    if (targetDaySet.has(day) && !existingByDay.has(day)) {
+      existingByDay.set(day, row.id);
+    } else {
+      idsToDelete.push(row.id);
+    }
+  }
+
+  // 1. Delete unchecked days
+  if (idsToDelete.length > 0) {
+    const { error: deleteError } = await supabase
+      .from("timetable")
+      .delete()
+      .eq("user_id", user.id)
+      .in("id", idsToDelete);
+
+    if (deleteError) {
+      return {
+        success: false,
+        error: "Unable to update batch days. Please try again.",
+      };
+    }
+  }
+
+  // 2. Update kept days
+  const idsToUpdate = Array.from(existingByDay.values());
+  if (idsToUpdate.length > 0) {
+    const { error: updateError } = await supabase
+      .from("timetable")
+      .update({
+        subject_id: validation.sanitized.subject_id,
+        start_time: validation.sanitized.start_time,
+        end_time: validation.sanitized.end_time,
+        topic: validation.sanitized.topic,
+        room: validation.sanitized.room,
+      })
+      .eq("user_id", user.id)
+      .in("id", idsToUpdate);
+
+    if (updateError) {
+      return {
+        success: false,
+        error: "Unable to update class schedule. Please try again.",
+      };
+    }
+  }
+
+  // 3. Insert newly added days
+  const daysToInsert = validation.sanitized.days_of_week.filter(
+    (day) => !existingByDay.has(day),
+  );
+  if (daysToInsert.length > 0) {
+    const { error: insertError } = await supabase.from("timetable").insert(
+      daysToInsert.map((dayOfWeek) => ({
+        user_id: user.id,
+        subject_id: validation.sanitized!.subject_id,
+        day_of_week: dayOfWeek,
+        start_time: validation.sanitized!.start_time,
+        end_time: validation.sanitized!.end_time,
+        topic: validation.sanitized!.topic,
+        room: validation.sanitized!.room,
+      })),
+    );
+
+    if (insertError) {
+      return {
+        success: false,
+        error: "Unable to add new days to this batch. Please try again.",
+      };
+    }
   }
 
   revalidatePath("/timetable");
@@ -282,7 +486,14 @@ export async function updateTimetablePeriodAction(
 export async function deleteTimetablePeriodAction(
   periodId: string,
 ): Promise<ActionResult> {
-  if (!periodId) {
+  return deleteTimetablePeriodsAction([periodId]);
+}
+
+export async function deleteTimetablePeriodsAction(
+  periodIds: string[],
+): Promise<ActionResult> {
+  const cleanIds = Array.from(new Set(periodIds.filter(Boolean)));
+  if (cleanIds.length === 0) {
     return { success: false, error: "Invalid class period identifier." };
   }
 
@@ -302,7 +513,7 @@ export async function deleteTimetablePeriodAction(
   const { error } = await supabase
     .from("timetable")
     .delete()
-    .eq("id", periodId)
+    .in("id", cleanIds)
     .eq("user_id", user.id);
 
   if (error) {

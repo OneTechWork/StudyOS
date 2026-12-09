@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle, Calendar, Loader2, Repeat } from "lucide-react";
 import type { Subject, TaskPriority, TaskStatus } from "@/types";
 import {
   TASK_PRIORITIES,
@@ -18,6 +18,7 @@ export interface TaskFormValues {
   dueDate: string | null;
   priority: TaskPriority;
   status: TaskStatus;
+  repeatDays: number[] | null;
 }
 
 export interface TaskModalProps {
@@ -25,9 +26,49 @@ export interface TaskModalProps {
   onClose: () => void;
   subjects: Subject[];
   editingTask: StudyTask | null;
+  todayStr?: string;
   isSubmitting?: boolean;
   errorMessage?: string | null;
   onSubmit: (values: TaskFormValues) => Promise<void> | void;
+}
+
+type ScheduleMode = "one_time" | "recurring";
+
+const DAY_PILLS: ReadonlyArray<{
+  index: number;
+  short: string;
+  full: string;
+}> = [
+  { index: 0, short: "M", full: "Mon" },
+  { index: 1, short: "T", full: "Tue" },
+  { index: 2, short: "W", full: "Wed" },
+  { index: 3, short: "T", full: "Thu" },
+  { index: 4, short: "F", full: "Fri" },
+  { index: 5, short: "S", full: "Sat" },
+  { index: 6, short: "S", full: "Sun" },
+];
+
+const MON_TO_SAT = [0, 1, 2, 3, 4, 5];
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
+
+function arraysEqual(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((val, idx) => val === b[idx]);
+}
+
+function formatRepeatDescription(days: number[]): string {
+  if (days.length === 0) return "Select at least one day";
+  const sorted = [...days].sort((a, b) => a - b);
+  if (arraysEqual(sorted, EVERY_DAY)) {
+    return "Repeats every day (Sunday included)";
+  }
+  if (arraysEqual(sorted, MON_TO_SAT)) {
+    return "Repeats Mon – Sat (Sunday excluded)";
+  }
+  const names = sorted.map(
+    (idx) => DAY_PILLS.find((d) => d.index === idx)?.full ?? "",
+  );
+  return `Repeats every ${names.join(", ")}`;
 }
 
 export function TaskModal({
@@ -35,13 +76,17 @@ export function TaskModal({
   onClose,
   subjects,
   editingTask,
+  todayStr,
   isSubmitting = false,
   errorMessage = null,
   onSubmit,
 }: TaskModalProps) {
   const [title, setTitle] = React.useState("");
   const [subjectId, setSubjectId] = React.useState<string>("");
+  const [scheduleMode, setScheduleMode] =
+    React.useState<ScheduleMode>("one_time");
   const [dueDate, setDueDate] = React.useState<string>("");
+  const [repeatDays, setRepeatDays] = React.useState<number[]>(MON_TO_SAT);
   const [priority, setPriority] = React.useState<TaskPriority>("medium");
   const [status, setStatus] = React.useState<TaskStatus>("pending");
   const [description, setDescription] = React.useState("");
@@ -52,21 +97,49 @@ export function TaskModal({
 
     setLocalError(null);
     if (editingTask) {
+      const hasRepeat =
+        Array.isArray(editingTask.repeatDays) &&
+        editingTask.repeatDays.length > 0;
+      const effectiveStatus: TaskStatus = hasRepeat
+        ? editingTask.lastCompletedDate &&
+          todayStr &&
+          editingTask.lastCompletedDate === todayStr
+          ? "completed"
+          : "pending"
+        : editingTask.status;
+
       setTitle(editingTask.title);
       setSubjectId(editingTask.subjectId ?? "");
+      setScheduleMode(hasRepeat ? "recurring" : "one_time");
       setDueDate(editingTask.dueDate ?? "");
+      setRepeatDays(
+        hasRepeat
+          ? [...(editingTask.repeatDays ?? MON_TO_SAT)].sort((a, b) => a - b)
+          : MON_TO_SAT,
+      );
       setPriority(editingTask.priority);
-      setStatus(editingTask.status);
+      setStatus(effectiveStatus);
       setDescription(editingTask.description ?? "");
     } else {
       setTitle("");
       setSubjectId(subjects[0]?.id ?? "");
+      setScheduleMode("one_time");
       setDueDate("");
+      setRepeatDays(MON_TO_SAT);
       setPriority("medium");
       setStatus("pending");
       setDescription("");
     }
-  }, [open, editingTask, subjects]);
+  }, [open, editingTask, subjects, todayStr]);
+
+  const toggleDay = (dayIndex: number) => {
+    setRepeatDays((prev) => {
+      if (prev.includes(dayIndex)) {
+        return prev.filter((d) => d !== dayIndex);
+      }
+      return [...prev, dayIndex].sort((a, b) => a - b);
+    });
+  };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -78,25 +151,41 @@ export function TaskModal({
       return;
     }
 
+    if (scheduleMode === "recurring" && repeatDays.length === 0) {
+      setLocalError(
+        "Please select at least one day of the week for permanent homework.",
+      );
+      return;
+    }
+
     setLocalError(null);
     await onSubmit({
       title: trimmedTitle,
       subjectId: subjectId.length > 0 ? subjectId : null,
       description: description.trim(),
-      dueDate: dueDate.length > 0 ? dueDate : null,
+      dueDate:
+        scheduleMode === "one_time" && dueDate.length > 0 ? dueDate : null,
       priority,
       status,
+      repeatDays:
+        scheduleMode === "recurring"
+          ? [...repeatDays].sort((a, b) => a - b)
+          : null,
     });
   };
 
   const activeError = errorMessage || localError;
+  const sortedRepeat = [...repeatDays].sort((a, b) => a - b);
+  const isMonToSat = arraysEqual(sortedRepeat, MON_TO_SAT);
+  const isEveryDay = arraysEqual(sortedRepeat, EVERY_DAY);
+  const isCustom = !isMonToSat && !isEveryDay;
 
   return (
     <Modal
       open={open}
       onClose={isSubmitting ? () => {} : onClose}
       title={editingTask ? "Edit Homework / Task" : "Add Homework / Task"}
-      description="Track assignments, problem sets, and revision deadlines."
+      description="Create one-time deadlines or permanent daily/weekly homework routines."
     >
       {activeError && (
         <div
@@ -114,7 +203,7 @@ export function TaskModal({
             htmlFor="task-title"
             className="block text-xs font-medium text-slate-300"
           >
-            Task Title <span className="text-rose-400">*</span>
+            Task / Homework Title <span className="text-rose-400">*</span>
           </label>
           <input
             id="task-title"
@@ -123,11 +212,12 @@ export function TaskModal({
             disabled={isSubmitting}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g. Complete Chapter 5 Calculus Worksheet"
+            placeholder="e.g. Solve 10 Physics Numericals daily"
             className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 text-sm text-white placeholder:text-slate-500 backdrop-blur-md transition-all focus:border-violet-400/60 focus:bg-white/[0.07] focus:shadow-[0_0_18px_rgba(139,92,246,0.28)] focus:outline-none disabled:opacity-60"
           />
         </div>
 
+        {/* Subject + Schedule Type Segmented Switch */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label
@@ -160,6 +250,46 @@ export function TaskModal({
           </div>
 
           <div>
+            <span className="block text-xs font-medium text-slate-300">
+              Schedule Type
+            </span>
+            <div className="mt-1.5 grid h-10 grid-cols-2 gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.03] p-1">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setScheduleMode("one_time")}
+                className={cn(
+                  "inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                  scheduleMode === "one_time"
+                    ? "bg-gradient-to-r from-violet-600/85 to-purple-600/75 text-white shadow-[0_0_14px_rgba(139,92,246,0.45)]"
+                    : "text-slate-400 hover:text-white",
+                )}
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                <span>One-Time</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setScheduleMode("recurring")}
+                className={cn(
+                  "inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                  scheduleMode === "recurring"
+                    ? "bg-gradient-to-r from-cyan-500/80 to-violet-600/80 text-white shadow-[0_0_14px_rgba(34,211,238,0.4)]"
+                    : "text-slate-400 hover:text-white",
+                )}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                <span>Permanent</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Conditional: Due Date OR Alarm-Style Repeat Schedule */}
+        {scheduleMode === "one_time" ? (
+          <div>
             <label
               htmlFor="task-due-date"
               className="block text-xs font-medium text-slate-300"
@@ -175,7 +305,96 @@ export function TaskModal({
               className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 font-mono text-sm text-white backdrop-blur-md transition-all focus:border-violet-400/60 focus:bg-white/[0.07] focus:shadow-[0_0_18px_rgba(139,92,246,0.28)] focus:outline-none disabled:opacity-60"
             />
           </div>
-        </div>
+        ) : (
+          <div className="space-y-3 rounded-2xl border border-cyan-400/25 bg-gradient-to-br from-cyan-500/[0.07] via-violet-500/[0.06] to-transparent p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-200">
+                <Repeat className="h-3.5 w-3.5 text-cyan-300" />
+                <span>Repeat Days (Auto-Resets Daily)</span>
+              </span>
+            </div>
+
+            {/* 3 Alarm-Style Preset Chips */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setRepeatDays(MON_TO_SAT)}
+                className={cn(
+                  "h-8 rounded-xl border px-2 text-[11px] font-semibold transition-all cursor-pointer",
+                  isMonToSat
+                    ? "border-violet-400/60 bg-violet-500/25 text-white shadow-[0_0_14px_rgba(139,92,246,0.35)]"
+                    : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.07] hover:text-white",
+                )}
+              >
+                Mon – Sat
+              </button>
+
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setRepeatDays(EVERY_DAY)}
+                className={cn(
+                  "h-8 rounded-xl border px-2 text-[11px] font-semibold transition-all cursor-pointer",
+                  isEveryDay
+                    ? "border-cyan-400/60 bg-cyan-500/25 text-white shadow-[0_0_14px_rgba(34,211,238,0.35)]"
+                    : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.07] hover:text-white",
+                )}
+              >
+                Every Day
+              </button>
+
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  if (!isCustom) setRepeatDays([3, 5]); // Thu & Sat default example
+                }}
+                className={cn(
+                  "h-8 rounded-xl border px-2 text-[11px] font-semibold transition-all cursor-pointer",
+                  isCustom
+                    ? "border-fuchsia-400/60 bg-fuchsia-500/25 text-white shadow-[0_0_14px_rgba(217,70,239,0.35)]"
+                    : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.07] hover:text-white",
+                )}
+              >
+                Custom
+              </button>
+            </div>
+
+            {/* 7 Circular Day Pills (M T W T F S S) */}
+            <div className="grid grid-cols-7 gap-1.5 pt-0.5">
+              {DAY_PILLS.map((day) => {
+                const isSelected = repeatDays.includes(day.index);
+                const isSunday = day.index === 6;
+                return (
+                  <button
+                    key={day.index}
+                    type="button"
+                    disabled={isSubmitting}
+                    aria-pressed={isSelected}
+                    aria-label={day.full}
+                    title={day.full}
+                    onClick={() => toggleDay(day.index)}
+                    className={cn(
+                      "flex h-9 w-full items-center justify-center rounded-full border font-mono text-xs font-bold transition-all cursor-pointer",
+                      isSelected
+                        ? "border-violet-300/70 bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow-[0_0_16px_rgba(139,92,246,0.55)]"
+                        : isSunday
+                          ? "border-rose-400/20 bg-rose-500/[0.05] text-rose-300/75 hover:border-rose-400/45 hover:text-white"
+                          : "border-white/[0.1] bg-white/[0.04] text-slate-400 hover:border-white/25 hover:text-white",
+                    )}
+                  >
+                    {day.short}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-[11px] font-medium text-cyan-200/90">
+              {formatRepeatDescription(repeatDays)}
+            </p>
+          </div>
+        )}
 
         <div
           className={cn(
@@ -213,7 +432,7 @@ export function TaskModal({
           {editingTask && (
             <div>
               <span className="block text-xs font-medium text-slate-300">
-                Status
+                {scheduleMode === "recurring" ? "Today's Status" : "Status"}
               </span>
               <div className="mt-1.5 grid grid-cols-2 gap-2">
                 {TASK_STATUSES.map((option) => {
@@ -281,6 +500,8 @@ export function TaskModal({
               </>
             ) : editingTask ? (
               "Save Changes"
+            ) : scheduleMode === "recurring" ? (
+              "Add Permanent Homework"
             ) : (
               "Add Task"
             )}

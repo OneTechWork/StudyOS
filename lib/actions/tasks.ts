@@ -11,6 +11,8 @@ export interface TaskMutationInput {
   dueDate: string | null;
   priority: TaskPriority;
   status?: TaskStatus;
+  repeatDays?: number[] | null;
+  clientDate?: string;
 }
 
 export interface ActionResult {
@@ -31,6 +33,29 @@ const ALLOWED_STATUSES: ReadonlySet<TaskStatus> = new Set([
 
 const DATE_ISO_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
+function getFallbackTodayDate(): string {
+  // Default IST fallback if clientDate is not supplied
+  const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  return istNow.toISOString().slice(0, 10);
+}
+
+function sanitizeRepeatDays(raw?: number[] | null): number[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const uniqueValid = Array.from(
+    new Set(
+      raw.filter(
+        (day): day is number =>
+          typeof day === "number" &&
+          Number.isInteger(day) &&
+          day >= 0 &&
+          day <= 6,
+      ),
+    ),
+  ).sort((a, b) => a - b);
+
+  return uniqueValid.length > 0 ? uniqueValid : null;
+}
+
 function validateTaskInput(input: TaskMutationInput): {
   valid: boolean;
   error?: string;
@@ -41,6 +66,8 @@ function validateTaskInput(input: TaskMutationInput): {
     due_date: string | null;
     priority: TaskPriority;
     status: TaskStatus;
+    repeat_days: number[] | null;
+    last_completed_date?: string | null;
   };
 } {
   const title = input.title.trim();
@@ -64,8 +91,15 @@ function validateTaskInput(input: TaskMutationInput): {
     };
   }
 
+  const repeatDays = sanitizeRepeatDays(input.repeatDays);
+  const isRecurring = repeatDays !== null && repeatDays.length > 0;
+
   const rawDueDate = input.dueDate ? input.dueDate.trim() : "";
-  if (rawDueDate.length > 0 && !DATE_ISO_REGEX.test(rawDueDate)) {
+  if (
+    !isRecurring &&
+    rawDueDate.length > 0 &&
+    !DATE_ISO_REGEX.test(rawDueDate)
+  ) {
     return {
       valid: false,
       error: "Please choose a valid due date.",
@@ -76,10 +110,23 @@ function validateTaskInput(input: TaskMutationInput): {
     ? input.priority
     : "medium";
 
-  const status: TaskStatus =
+  const requestedStatus: TaskStatus =
     input.status && ALLOWED_STATUSES.has(input.status)
       ? input.status
       : "pending";
+
+  const effectiveToday =
+    input.clientDate && DATE_ISO_REGEX.test(input.clientDate)
+      ? input.clientDate
+      : getFallbackTodayDate();
+
+  // Keep DB status="pending" for recurring tasks so "Clear Completed" never wipes them
+  const dbStatus: TaskStatus = isRecurring ? "pending" : requestedStatus;
+  const lastCompletedDate: string | null = isRecurring
+    ? requestedStatus === "completed"
+      ? effectiveToday
+      : null
+    : null;
 
   return {
     valid: true,
@@ -87,9 +134,11 @@ function validateTaskInput(input: TaskMutationInput): {
       title,
       subject_id: subjectId,
       description: description.length > 0 ? description : null,
-      due_date: rawDueDate.length > 0 ? rawDueDate : null,
+      due_date: isRecurring ? null : rawDueDate.length > 0 ? rawDueDate : null,
       priority,
-      status,
+      status: dbStatus,
+      repeat_days: repeatDays,
+      last_completed_date: lastCompletedDate,
     },
   };
 }
@@ -211,6 +260,7 @@ export async function updateTaskAction(
 export async function toggleTaskStatusAction(
   taskId: string,
   nextStatus: TaskStatus,
+  clientDate?: string,
 ): Promise<ActionResult> {
   if (!taskId || !ALLOWED_STATUSES.has(nextStatus)) {
     return { success: false, error: "Invalid task status update." };
@@ -229,9 +279,42 @@ export async function toggleTaskStatusAction(
     };
   }
 
+  const { data: existingTask, error: fetchError } = await supabase
+    .from("tasks")
+    .select("repeat_days")
+    .eq("id", taskId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (fetchError || !existingTask) {
+    return {
+      success: false,
+      error: "Task not found in your account.",
+    };
+  }
+
+  const isRecurring =
+    Array.isArray(existingTask.repeat_days) &&
+    existingTask.repeat_days.length > 0;
+
+  const effectiveToday =
+    clientDate && DATE_ISO_REGEX.test(clientDate)
+      ? clientDate
+      : getFallbackTodayDate();
+
+  const updatePayload = isRecurring
+    ? {
+        status: "pending" as TaskStatus,
+        last_completed_date: nextStatus === "completed" ? effectiveToday : null,
+      }
+    : {
+        status: nextStatus,
+        last_completed_date: null,
+      };
+
   const { error } = await supabase
     .from("tasks")
-    .update({ status: nextStatus })
+    .update(updatePayload)
     .eq("id", taskId)
     .eq("user_id", user.id);
 
