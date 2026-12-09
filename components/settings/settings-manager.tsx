@@ -18,6 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { StudentSettingsData } from "@/lib/constants/settings";
 import { createClient } from "@/lib/supabase/client";
+import { cleanupBrowserPushBeforeSignOut } from "@/components/layout/push-notifications-context";
 import type { SettingsBanner, SettingsTabId } from "./settings-shared";
 import { ProfileSettingsTab } from "./profile-settings-tab";
 import { StudyFocusTab } from "./study-focus-tab";
@@ -162,6 +163,7 @@ export function SettingsManager({ profile }: SettingsManagerProps) {
     if (isSigningOut) return;
     setIsSigningOut(true);
     try {
+      await cleanupBrowserPushBeforeSignOut();
       const supabase = createClient();
       await supabase.auth.signOut();
       window.location.assign("/login");

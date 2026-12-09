@@ -22,7 +22,7 @@ export async function getUserTimetable(): Promise<TimetablePeriod[]> {
   const { data: rows, error } = await supabase
     .from("timetable")
     .select(
-      "id, user_id, subject_id, day_of_week, start_time, end_time, topic, room, created_at",
+      "id, user_id, subject_id, day_of_week, start_time, end_time, topic, room, batch_id, created_at",
     )
     .eq("user_id", user.id)
     .order("day_of_week", { ascending: true })
@@ -40,5 +40,6 @@ export async function getUserTimetable(): Promise<TimetablePeriod[]> {
     endTime: normalizeTimeToHHMM(row.end_time),
     topic: row.topic ?? "",
     room: row.room ?? "",
+    batchId: row.batch_id ?? null,
   }));
 }

@@ -67,27 +67,47 @@ export function SyllabusChecklistModal({
   exam,
   onClose,
 }: SyllabusChecklistModalProps) {
+  if (!exam) return null;
+
+  return (
+    <SyllabusChecklistModalInner
+      key={exam.id}
+      exam={exam}
+      onClose={onClose}
+    />
+  );
+}
+
+function SyllabusChecklistModalInner({
+  exam,
+  onClose,
+}: {
+  exam: StudyExam;
+  onClose: () => void;
+}) {
   const router = useRouter();
   const { showToast } = useToast();
 
-  const [chapters, setChapters] = React.useState<SyllabusChapterItem[]>([]);
-  const [baseNotes, setBaseNotes] = React.useState("");
+  const [initialParsed] = React.useState(() =>
+    parseExamSyllabus(exam.syllabusNotes),
+  );
+  const [chapters, setChapters] = React.useState<SyllabusChapterItem[]>(
+    () => initialParsed.chapters,
+  );
+  const [baseNotes] = React.useState(() => initialParsed.notes);
   const [newChapterInput, setNewChapterInput] = React.useState("");
+  const [hadInitialChapters] = React.useState(
+    () => initialParsed.chapters.length > 0,
+  );
   const [isSaving, setIsSaving] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!exam) return;
-    const parsed = parseExamSyllabus(exam.syllabusNotes);
-    setBaseNotes(parsed.notes);
-    setChapters(parsed.chapters);
-    setNewChapterInput("");
-  }, [exam]);
 
   const completedCount = chapters.filter((c) => c.done).length;
   const computedReadiness =
     chapters.length > 0
       ? Math.round((completedCount / chapters.length) * 100)
-      : (exam?.readinessPercent ?? 0);
+      : hadInitialChapters
+        ? 0
+        : exam.readinessPercent;
 
   const handleAddChapters = (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,7 +143,7 @@ export function SyllabusChecklistModal({
   };
 
   const handleSaveChecklist = async () => {
-    if (!exam || isSaving) return;
+    if (isSaving) return;
 
     setIsSaving(true);
     try {
@@ -142,7 +162,9 @@ export function SyllabusChecklistModal({
       showToast(
         chapters.length > 0
           ? `Saved ${completedCount}/${chapters.length} chapters (${computedReadiness}% readiness).`
-          : "Syllabus checklist updated.",
+          : hadInitialChapters
+            ? "All chapters removed — readiness reset to 0%."
+            : "Syllabus checklist updated.",
         "success",
       );
       router.refresh();
@@ -156,11 +178,11 @@ export function SyllabusChecklistModal({
 
   return (
     <Modal
-      open={Boolean(exam)}
+      open
       onClose={() => {
         if (!isSaving) onClose();
       }}
-      title={exam ? `${exam.title} — Syllabus Chapters` : "Syllabus Chapters"}
+      title={`${exam.title} — Syllabus Chapters`}
       description="Tick off completed chapters to automatically update your exam readiness percentage."
     >
       <div className="space-y-4">

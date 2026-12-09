@@ -1,5 +1,6 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { DAYS_OF_WEEK } from "@/lib/constants/timetable";
@@ -228,6 +229,9 @@ export async function createTimetablePeriodAction(
     return { success: false, error: overlapError };
   }
 
+  const batchId =
+    validation.sanitized.days_of_week.length > 1 ? randomUUID() : null;
+
   const rowsToInsert = validation.sanitized.days_of_week.map((dayOfWeek) => ({
     user_id: user.id,
     subject_id: validation.sanitized!.subject_id,
@@ -236,6 +240,7 @@ export async function createTimetablePeriodAction(
     end_time: validation.sanitized!.end_time,
     topic: validation.sanitized!.topic,
     room: validation.sanitized!.room,
+    batch_id: batchId,
   }));
 
   const { error } = await supabase.from("timetable").insert(rowsToInsert);
@@ -263,6 +268,19 @@ export async function updateTimetablePeriodAction(
   const validation = validateTimetableInput(input);
   if (!validation.valid || !validation.sanitized) {
     return { success: false, error: validation.error };
+  }
+
+  // Never silently drop extra days: if multiple days are supplied, perform full batch sync
+  if (validation.sanitized.days_of_week.length > 1) {
+    return syncTimetableBatchAction({
+      subjectId: input.subjectId,
+      daysOfWeek: validation.sanitized.days_of_week,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      topic: input.topic,
+      room: input.room,
+      existingPeriodIds: [periodId],
+    });
   }
 
   const targetDay = validation.sanitized.days_of_week[0];
@@ -316,6 +334,8 @@ export async function updateTimetablePeriodAction(
       end_time: validation.sanitized.end_time,
       topic: validation.sanitized.topic,
       room: validation.sanitized.room,
+      // Single-day update cleanly detaches this period from any multi-day batch group
+      batch_id: null,
     })
     .eq("id", periodId)
     .eq("user_id", user.id);
@@ -391,47 +411,86 @@ export async function syncTimetableBatchAction(
     return { success: false, error: overlapError };
   }
 
-  // Fetch existing sibling periods belonging to this user
-  const { data: existingRows } =
+  // Fetch full existing sibling snapshots belonging to this user for atomic rollback safety
+  const { data: existingRows, error: fetchRowsError } =
     existingIds.length > 0
       ? await supabase
           .from("timetable")
-          .select("id, day_of_week")
+          .select(
+            "id, subject_id, day_of_week, start_time, end_time, topic, room, batch_id",
+          )
           .eq("user_id", user.id)
           .in("id", existingIds)
-      : { data: [] };
+      : { data: [], error: null };
 
+  if (fetchRowsError) {
+    return {
+      success: false,
+      error: "Unable to load existing batch schedule. Please try again.",
+    };
+  }
+
+  interface ExistingTimetableSnapshot {
+    id: string;
+    subject_id: string;
+    day_of_week: number;
+    start_time: string;
+    end_time: string;
+    topic: string | null;
+    room: string | null;
+    batch_id: string | null;
+  }
+
+  const snapshots = (existingRows ?? []) as ExistingTimetableSnapshot[];
   const targetDaySet = new Set(validation.sanitized.days_of_week);
-  const existingByDay = new Map<number, string>();
-  const idsToDelete: string[] = [];
+  const existingByDay = new Map<number, ExistingTimetableSnapshot>();
+  const rowsToDelete: ExistingTimetableSnapshot[] = [];
 
-  for (const row of existingRows ?? []) {
+  for (const row of snapshots) {
     const day = Number(row.day_of_week);
     if (targetDaySet.has(day) && !existingByDay.has(day)) {
-      existingByDay.set(day, row.id);
+      existingByDay.set(day, row);
     } else {
-      idsToDelete.push(row.id);
+      rowsToDelete.push(row);
     }
   }
 
-  // 1. Delete unchecked days
-  if (idsToDelete.length > 0) {
-    const { error: deleteError } = await supabase
-      .from("timetable")
-      .delete()
-      .eq("user_id", user.id)
-      .in("id", idsToDelete);
+  const existingBatchId =
+    snapshots.find((r) => typeof r.batch_id === "string" && r.batch_id.length > 0)
+      ?.batch_id ?? null;
+  const targetBatchId =
+    validation.sanitized.days_of_week.length > 1
+      ? (existingBatchId ?? randomUUID())
+      : null;
 
-    if (deleteError) {
-      return {
-        success: false,
-        error: "Unable to update batch days. Please try again.",
-      };
-    }
-  }
+  const keptSnapshots = Array.from(existingByDay.values());
+  const idsToUpdate = keptSnapshots.map((r) => r.id);
+  const daysToInsert = validation.sanitized.days_of_week.filter(
+    (day) => !existingByDay.has(day),
+  );
 
-  // 2. Update kept days
-  const idsToUpdate = Array.from(existingByDay.values());
+  // Helper to restore kept rows on downstream partial failure
+  const rollbackKeptRows = async () => {
+    await Promise.allSettled(
+      keptSnapshots.map((prev) =>
+        supabase
+          .from("timetable")
+          .update({
+            subject_id: prev.subject_id,
+            day_of_week: prev.day_of_week,
+            start_time: prev.start_time,
+            end_time: prev.end_time,
+            topic: prev.topic,
+            room: prev.room,
+            batch_id: prev.batch_id,
+          })
+          .eq("id", prev.id)
+          .eq("user_id", user.id),
+      ),
+    );
+  };
+
+  // 1. Update kept days first (reversible via rollbackKeptRows)
   if (idsToUpdate.length > 0) {
     const { error: updateError } = await supabase
       .from("timetable")
@@ -441,6 +500,7 @@ export async function syncTimetableBatchAction(
         end_time: validation.sanitized.end_time,
         topic: validation.sanitized.topic,
         room: validation.sanitized.room,
+        batch_id: targetBatchId,
       })
       .eq("user_id", user.id)
       .in("id", idsToUpdate);
@@ -453,27 +513,57 @@ export async function syncTimetableBatchAction(
     }
   }
 
-  // 3. Insert newly added days
-  const daysToInsert = validation.sanitized.days_of_week.filter(
-    (day) => !existingByDay.has(day),
-  );
+  // 2. Insert newly added days next (before any deletions)
+  let insertedIds: string[] = [];
   if (daysToInsert.length > 0) {
-    const { error: insertError } = await supabase.from("timetable").insert(
-      daysToInsert.map((dayOfWeek) => ({
-        user_id: user.id,
-        subject_id: validation.sanitized!.subject_id,
-        day_of_week: dayOfWeek,
-        start_time: validation.sanitized!.start_time,
-        end_time: validation.sanitized!.end_time,
-        topic: validation.sanitized!.topic,
-        room: validation.sanitized!.room,
-      })),
-    );
+    const { data: insertedRows, error: insertError } = await supabase
+      .from("timetable")
+      .insert(
+        daysToInsert.map((dayOfWeek) => ({
+          user_id: user.id,
+          subject_id: validation.sanitized!.subject_id,
+          day_of_week: dayOfWeek,
+          start_time: validation.sanitized!.start_time,
+          end_time: validation.sanitized!.end_time,
+          topic: validation.sanitized!.topic,
+          room: validation.sanitized!.room,
+          batch_id: targetBatchId,
+        })),
+      )
+      .select("id");
 
     if (insertError) {
+      await rollbackKeptRows();
       return {
         success: false,
-        error: "Unable to add new days to this batch. Please try again.",
+        error: "Unable to add new days to this batch. All changes were rolled back.",
+      };
+    }
+
+    insertedIds = (insertedRows ?? []).map((r) => r.id);
+  }
+
+  // 3. Delete unchecked days LAST so earlier failures never orphan-delete existing classes
+  if (rowsToDelete.length > 0) {
+    const idsToDelete = rowsToDelete.map((r) => r.id);
+    const { error: deleteError } = await supabase
+      .from("timetable")
+      .delete()
+      .eq("user_id", user.id)
+      .in("id", idsToDelete);
+
+    if (deleteError) {
+      if (insertedIds.length > 0) {
+        await supabase
+          .from("timetable")
+          .delete()
+          .eq("user_id", user.id)
+          .in("id", insertedIds);
+      }
+      await rollbackKeptRows();
+      return {
+        success: false,
+        error: "Unable to remove unchecked batch days. All changes were rolled back.",
       };
     }
   }

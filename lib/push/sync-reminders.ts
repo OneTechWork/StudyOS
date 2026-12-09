@@ -112,6 +112,25 @@ export async function syncSmartRemindersForUser(
       .gte("started_at", todayStartUTCISO),
   ]);
 
+  if (examsRes.error) {
+    console.error("[reminders] Failed loading exams:", examsRes.error.message);
+  }
+  if (tasksRes.error) {
+    console.error("[reminders] Failed loading tasks:", tasksRes.error.message);
+  }
+  if (timetableRes.error) {
+    console.error(
+      "[reminders] Failed loading timetable:",
+      timetableRes.error.message,
+    );
+  }
+  if (sessionsRes.error) {
+    console.error(
+      "[reminders] Failed loading study sessions:",
+      sessionsRes.error.message,
+    );
+  }
+
   const alertDays = Math.max(0, Number(profileData?.exam_alert_days ?? 7));
   const dailyGoalHours = Math.max(
     1,
@@ -120,9 +139,16 @@ export async function syncSmartRemindersForUser(
 
   const pendingNotifications: PushNotificationInput[] = [];
 
-  // 1. Upcoming Exams within Settings alert threshold
+  // 1. Upcoming Exams within Settings alert threshold (skip same-day exams already started/expired)
   for (const exam of examsRes.data ?? []) {
     const daysLeft = getDaysDifferenceFromKeys(exam.exam_date, todayKey);
+    if (daysLeft === 0 && exam.start_time) {
+      const examStartMinutes = timeToMinutes(String(exam.start_time));
+      if (nowMinutes > examStartMinutes + 30) {
+        continue;
+      }
+    }
+
     if (daysLeft >= 0 && daysLeft <= alertDays) {
       const whenLabel =
         daysLeft === 0
@@ -182,19 +208,32 @@ export async function syncSmartRemindersForUser(
     });
   }
 
-  // 3. Today's Timetable: Morning Overview + Individual Batch Alerts (30m before to 10m after start)
+  // 3. Today's Timetable: Remaining Schedule Overview + Individual Batch Alerts (30m before to 10m after start)
   const todayClasses = timetableRes.data ?? [];
   if (todayClasses.length > 0) {
-    const firstSlot12h = formatTime12h(String(todayClasses[0].start_time));
-    pendingNotifications.push({
-      client: supabase,
-      userId,
-      title: `Today's Schedule (${todayClasses.length} ${todayClasses.length === 1 ? "Class" : "Classes"})`,
-      body: `Your first class starts at ${firstSlot12h}. Tap to view full timetable.`,
-      category: "timetable",
-      url: "/timetable",
-      dedupeKey: `timetable-${userId}-${todayKey}`,
-    });
+    const remainingClasses = todayClasses.filter(
+      (slot) => timeToMinutes(String(slot.end_time).slice(0, 5)) > nowMinutes,
+    );
+
+    if (remainingClasses.length > 0) {
+      const nextSlot = remainingClasses[0];
+      const nextSlot12h = formatTime12h(String(nextSlot.start_time));
+      const allPending = remainingClasses.length === todayClasses.length;
+
+      pendingNotifications.push({
+        client: supabase,
+        userId,
+        title: allPending
+          ? `Today's Schedule (${todayClasses.length} ${todayClasses.length === 1 ? "Class" : "Classes"})`
+          : `Remaining Classes (${remainingClasses.length} Left Today)`,
+        body: allPending
+          ? `Your first class starts at ${nextSlot12h}. Tap to view full timetable.`
+          : `Next class starts at ${nextSlot12h}. Tap to view full timetable.`,
+        category: "timetable",
+        url: "/timetable",
+        dedupeKey: `timetable-${userId}-${todayKey}`,
+      });
+    }
 
     for (const slot of todayClasses) {
       const startStr = String(slot.start_time).slice(0, 5);

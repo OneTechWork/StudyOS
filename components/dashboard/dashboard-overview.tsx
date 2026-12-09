@@ -67,11 +67,23 @@ export function DashboardOverview({ data }: DashboardOverviewProps) {
 
   const weeklyLoggedHours =
     Math.round((data.focusedWeekMinutes / 60) * 10) / 10;
+  const subjectTrackedMinutesThisWeek = Math.max(
+    0,
+    data.focusedWeekMinutes - data.generalStudyMinutesThisWeek,
+  );
+  const subjectTrackedHoursThisWeek =
+    Math.round((subjectTrackedMinutesThisWeek / 60) * 10) / 10;
+  const generalStudyHoursThisWeek =
+    Math.round((data.generalStudyMinutesThisWeek / 60) * 10) / 10;
+
   const weeklyGoalPercent =
     data.weeklyTargetHours > 0
       ? Math.min(
           100,
-          Math.round((weeklyLoggedHours / data.weeklyTargetHours) * 100),
+          Math.round(
+            (subjectTrackedMinutesThisWeek / (data.weeklyTargetHours * 60)) *
+              100,
+          ),
         )
       : 0;
 
@@ -285,8 +297,11 @@ export function DashboardOverview({ data }: DashboardOverviewProps) {
             </div>
           </div>
           <p className="mt-3 text-[11px] font-medium text-cyan-300">
-            {weeklyLoggedHours}h / {data.weeklyTargetHours}h weekly goal (
-            {weeklyGoalPercent}%)
+            {subjectTrackedHoursThisWeek}h / {data.weeklyTargetHours}h subject
+            goal ({weeklyGoalPercent}%)
+            {generalStudyHoursThisWeek > 0
+              ? ` • +${generalStudyHoursThisWeek}h General`
+              : ""}
           </p>
         </div>
 
@@ -638,9 +653,11 @@ export function DashboardOverview({ data }: DashboardOverviewProps) {
                         </p>
                         <p className="mt-0.5 truncate text-[11px] text-slate-400">
                           {task.subjectName ?? "General"}
-                          {task.dueDate
-                            ? ` • Due ${formatShortDate(task.dueDate)}`
-                            : ""}
+                          {task.isRecurring
+                            ? " • Routine Today"
+                            : task.dueDate
+                              ? ` • Due ${formatShortDate(task.dueDate)}`
+                              : ""}
                         </p>
                       </div>
                     </div>
@@ -677,12 +694,19 @@ export function DashboardOverview({ data }: DashboardOverviewProps) {
 
             <div className="mt-2 flex items-baseline gap-2">
               <span className="font-mono text-2xl font-bold text-white tabular-nums">
-                {weeklyLoggedHours}h
+                {subjectTrackedHoursThisWeek}h
               </span>
               <span className="text-xs text-slate-400">
-                of {data.weeklyTargetHours}h target
+                of {data.weeklyTargetHours}h subject target
               </span>
             </div>
+
+            {generalStudyHoursThisWeek > 0 && (
+              <p className="mt-1 text-[11px] text-slate-400">
+                +{generalStudyHoursThisWeek}h General Study ({weeklyLoggedHours}
+                h total focused)
+              </p>
+            )}
 
             <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-white/[0.08] p-0.5">
               <div

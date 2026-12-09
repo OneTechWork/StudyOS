@@ -41,6 +41,7 @@ export interface TimetableRow {
   end_time: string; // HH:MM:SS or HH:MM
   topic: string | null;
   room: string | null;
+  batch_id?: string | null;
   created_at: string;
 }
 
@@ -53,6 +54,8 @@ export interface TaskRow {
   due_date: string | null;
   priority: TaskPriority;
   status: TaskStatus;
+  repeat_days?: number[] | null;
+  last_completed_date?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -89,6 +92,7 @@ export interface UserNotificationRow {
   url: string;
   dedupe_key: string | null;
   is_read: boolean;
+  push_sent_at?: string | null;
   created_at: string;
 }
 

@@ -84,6 +84,13 @@ function getBatchSignature(period: TimetablePeriod): string {
   ].join("|");
 }
 
+function getPeriodGroupKey(period: TimetablePeriod): string {
+  if (period.batchId) {
+    return `batch:${period.batchId}`;
+  }
+  return `legacy:${getBatchSignature(period)}`;
+}
+
 function formatDaysShortLabel(days: number[]): string {
   const sorted = [...days].sort((a, b) => a - b);
   if (sorted.length === 7) return "Every Day";
@@ -135,14 +142,14 @@ export function TimetableManager({
     return map;
   }, [subjects]);
 
-  // Group matching weekly slots (same subject, time, topic, room) for smart batch editing/deleting
+  // Group matching weekly slots by durable batchId (with fallback signature for legacy rows)
   const batchSiblingsMap = React.useMemo(() => {
     const map = new Map<string, TimetablePeriod[]>();
     for (const period of periods) {
-      const sig = getBatchSignature(period);
-      const list = map.get(sig) ?? [];
+      const key = getPeriodGroupKey(period);
+      const list = map.get(key) ?? [];
       list.push(period);
-      map.set(sig, list);
+      map.set(key, list);
     }
     for (const list of map.values()) {
       list.sort((a, b) => a.dayOfWeek - b.dayOfWeek);
@@ -153,14 +160,14 @@ export function TimetableManager({
   const editingSiblings = React.useMemo(() => {
     if (!editingPeriod) return [];
     return (
-      batchSiblingsMap.get(getBatchSignature(editingPeriod)) ?? [editingPeriod]
+      batchSiblingsMap.get(getPeriodGroupKey(editingPeriod)) ?? [editingPeriod]
     );
   }, [editingPeriod, batchSiblingsMap]);
 
   const deletingSiblings = React.useMemo(() => {
     if (!deletingPeriod) return [];
     return (
-      batchSiblingsMap.get(getBatchSignature(deletingPeriod)) ?? [
+      batchSiblingsMap.get(getPeriodGroupKey(deletingPeriod)) ?? [
         deletingPeriod,
       ]
     );
@@ -208,7 +215,8 @@ export function TimetableManager({
 
     try {
       const result = editingPeriod
-        ? values.applyToAllBatchDays && editingSiblings.length > 1
+        ? values.applyToAllBatchDays &&
+          (editingSiblings.length > 1 || values.daysOfWeek.length > 1)
           ? await syncTimetableBatchAction({
               subjectId: values.subjectId,
               daysOfWeek: values.daysOfWeek,

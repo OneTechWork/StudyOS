@@ -345,7 +345,13 @@ export async function updateExamSyllabusChecklistAction(
     }))
     .filter((c) => c.title.length > 0);
 
-  const cleanNotes = payload.notes.trim().slice(0, 1500);
+  const cleanNotes = payload.notes.trim();
+  if (cleanNotes.length > 4000) {
+    return {
+      success: false,
+      error: "Syllabus notes cannot exceed 4000 characters.",
+    };
+  }
   const serializedNotes =
     cleanChapters.length > 0
       ? JSON.stringify({ notes: cleanNotes, chapters: cleanChapters })

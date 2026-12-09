@@ -178,12 +178,7 @@ export function ExamsManager({ subjects, exams, examAlertDays = 7 }: ExamsManage
           upcomingExams.reduce((sum, e) => sum + e.readinessPercent, 0) /
             upcomingExams.length,
         )
-      : exams.length > 0
-        ? Math.round(
-            exams.reduce((sum, e) => sum + e.readinessPercent, 0) /
-              exams.length,
-          )
-        : 0;
+      : 0;
 
   const filteredExams = React.useMemo(() => {
     return exams.filter((exam) => {
@@ -402,7 +397,11 @@ export function ExamsManager({ subjects, exams, examAlertDays = 7 }: ExamsManage
             </div>
           </div>
           <p className="mt-3 text-[11px] font-medium text-emerald-300">
-            Auto-synced from chapter checklists
+            {upcomingExams.length > 0
+              ? "Across upcoming exams • chapter-synced"
+              : pastExams.length > 0
+                ? "No upcoming exams • past exams archived"
+                : "Auto-synced from chapter checklists"}
           </p>
         </div>
       </div>

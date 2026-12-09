@@ -3,21 +3,27 @@ import { NextResponse } from "next/server";
 import { createAdminClient, hasAdminClientConfig } from "@/lib/supabase/admin";
 import { syncSmartRemindersForUser } from "@/lib/push/sync-reminders";
 
+function timingSafeMatch(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
 function isAuthorizedCronRequest(request: Request): boolean {
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret) return false;
 
   const authHeader = request.headers.get("authorization") ?? "";
-  const expected = `Bearer ${secret}`;
+  const xCronSecret = request.headers.get("x-cron-secret")?.trim() ?? "";
 
-  const a = Buffer.from(authHeader);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
-
-  return timingSafeEqual(a, b);
+  return (
+    timingSafeMatch(authHeader, `Bearer ${secret}`) ||
+    timingSafeMatch(xCronSecret, secret)
+  );
 }
 
-export async function GET(request: Request) {
+async function executeRemindersCron(request: Request) {
   if (!isAuthorizedCronRequest(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -55,6 +61,7 @@ export async function GET(request: Request) {
     const entries = Array.from(userTimeZoneMap.entries());
     const batchSize = 10;
     let processedUsers = 0;
+    let totalAttempted = 0;
     let totalSent = 0;
     let failedUsers = 0;
 
@@ -72,6 +79,7 @@ export async function GET(request: Request) {
       for (const result of results) {
         processedUsers += 1;
         if (result.status === "fulfilled") {
+          totalAttempted += result.value.notificationsAttempted;
           totalSent += result.value.sentCount;
         } else {
           failedUsers += 1;
@@ -79,13 +87,21 @@ export async function GET(request: Request) {
       }
     }
 
-    return NextResponse.json({
-      ok: true,
-      processedUsers,
-      failedUsers,
-      sentCount: totalSent,
-      timestamp: new Date().toISOString(),
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        processedUsers,
+        failedUsers,
+        notificationsAttempted: totalAttempted,
+        sentCount: totalSent,
+        timestamp: new Date().toISOString(),
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      },
+    );
   } catch (err) {
     console.error("[cron/reminders] Unexpected error:", err);
     return NextResponse.json(
@@ -93,4 +109,12 @@ export async function GET(request: Request) {
       { status: 500 },
     );
   }
+}
+
+export async function GET(request: Request) {
+  return executeRemindersCron(request);
+}
+
+export async function POST(request: Request) {
+  return executeRemindersCron(request);
 }

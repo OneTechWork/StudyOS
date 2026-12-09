@@ -85,7 +85,17 @@ function addMinutesToHHMM(startHHMM: string, durationMinutes: number): string {
   return `${String(outH).padStart(2, "0")}:${String(outM).padStart(2, "0")}`;
 }
 
-export function TimetableModal({
+export function TimetableModal(props: TimetableModalProps) {
+  if (!props.open) return null;
+
+  const modalKey = props.editingPeriod
+    ? `edit:${props.editingPeriod.id}`
+    : `new:${props.defaultDayOfWeek ?? 0}`;
+
+  return <TimetableModalInner key={modalKey} {...props} />;
+}
+
+function TimetableModalInner({
   open,
   onClose,
   subjects,
@@ -97,57 +107,34 @@ export function TimetableModal({
   errorMessage = null,
   onSubmit,
 }: TimetableModalProps) {
-  const [subjectId, setSubjectId] = React.useState("");
-  const [daysOfWeek, setDaysOfWeek] = React.useState<number[]>(MON_TO_SAT);
+  const [subjectId, setSubjectId] = React.useState(
+    editingPeriod ? editingPeriod.subjectId : (subjects[0]?.id ?? ""),
+  );
+  const [daysOfWeek, setDaysOfWeek] = React.useState<number[]>(() => {
+    if (editingPeriod) {
+      return siblingDays && siblingDays.length > 0
+        ? [...siblingDays].sort((a, b) => a - b)
+        : [editingPeriod.dayOfWeek];
+    }
+    return defaultDayOfWeek === 6 ? [6] : MON_TO_SAT;
+  });
   const [applyToAllBatchDays, setApplyToAllBatchDays] = React.useState(true);
-  const [startTime, setStartTime] = React.useState("09:00");
-  const [endTime, setEndTime] = React.useState("10:00");
-  const [topic, setTopic] = React.useState("");
-  const [room, setRoom] = React.useState("");
+  const [startTime, setStartTime] = React.useState(
+    editingPeriod ? editingPeriod.startTime : "09:00",
+  );
+  const [endTime, setEndTime] = React.useState(() =>
+    editingPeriod
+      ? editingPeriod.endTime
+      : addMinutesToHHMM("09:00", defaultPeriodMinutes),
+  );
+  const [topic, setTopic] = React.useState(editingPeriod?.topic ?? "");
+  const [room, setRoom] = React.useState(editingPeriod?.room ?? "");
   const [localError, setLocalError] = React.useState<string | null>(null);
-  const endTimeCustomizedRef = React.useRef(false);
+  const endTimeCustomizedRef = React.useRef(Boolean(editingPeriod));
 
   const hasMultiDayBatch = Boolean(
     editingPeriod && siblingDays && siblingDays.length > 1,
   );
-
-  React.useEffect(() => {
-    if (!open) return;
-
-    setLocalError(null);
-    if (editingPeriod) {
-      endTimeCustomizedRef.current = true;
-      setSubjectId(editingPeriod.subjectId);
-      const initialDays =
-        siblingDays && siblingDays.length > 0
-          ? [...siblingDays].sort((a, b) => a - b)
-          : [editingPeriod.dayOfWeek];
-      setDaysOfWeek(initialDays);
-      setApplyToAllBatchDays(true);
-      setStartTime(editingPeriod.startTime);
-      setEndTime(editingPeriod.endTime);
-      setTopic(editingPeriod.topic ?? "");
-      setRoom(editingPeriod.room ?? "");
-    } else {
-      endTimeCustomizedRef.current = false;
-      setSubjectId(subjects[0]?.id ?? "");
-      // Default to Mon-Sat (excluding Sunday) unless user clicked "+ Add" directly on Sunday
-      setDaysOfWeek(defaultDayOfWeek === 6 ? [6] : MON_TO_SAT);
-      setApplyToAllBatchDays(true);
-      const initialStart = "09:00";
-      setStartTime(initialStart);
-      setEndTime(addMinutesToHHMM(initialStart, defaultPeriodMinutes));
-      setTopic("");
-      setRoom("");
-    }
-  }, [
-    open,
-    editingPeriod,
-    siblingDays,
-    defaultDayOfWeek,
-    defaultPeriodMinutes,
-    subjects,
-  ]);
 
   const handleStartTimeChange = (nextStart: string) => {
     setStartTime(nextStart);

@@ -17,7 +17,13 @@ import {
 } from "lucide-react";
 import type { Subject, SubjectColor, TaskPriority, TaskStatus } from "@/types";
 import { cn } from "@/lib/utils";
-import type { StudyTask } from "@/lib/constants/tasks";
+import {
+  isRecurringTaskRow,
+  isTaskCompletedOnDate,
+  isTaskScheduledOnDay,
+  type StudyTask,
+} from "@/lib/constants/tasks";
+import { getZonedDateParts, isValidTimeZone } from "@/lib/date-utils";
 import {
   createTaskAction,
   updateTaskAction,
@@ -31,6 +37,9 @@ import { useToast } from "@/components/ui/toast-provider";
 export interface TasksManagerProps {
   subjects: Subject[];
   tasks: StudyTask[];
+  timeZone?: string;
+  initialTodayStr?: string;
+  initialTodayMondayIdx?: number;
 }
 
 type TasksFilterTab = "all" | "pending" | "permanent" | "completed";
@@ -60,22 +69,18 @@ function getTodayMondayIndex(): number {
 }
 
 function isRecurringTask(task: StudyTask): boolean {
-  return Array.isArray(task.repeatDays) && task.repeatDays.length > 0;
+  return isRecurringTaskRow(task.repeatDays);
 }
 
 function isTaskCompletedForToday(task: StudyTask, todayStr: string): boolean {
-  if (isRecurringTask(task)) {
-    return task.lastCompletedDate === todayStr;
-  }
-  return task.status === "completed";
+  return isTaskCompletedOnDate(task, todayStr);
 }
 
 function isTaskScheduledToday(
   task: StudyTask,
   todayMondayIdx: number,
 ): boolean {
-  if (!isRecurringTask(task)) return true;
-  return task.repeatDays!.includes(todayMondayIdx);
+  return isTaskScheduledOnDay(task.repeatDays, todayMondayIdx);
 }
 
 function formatRepeatBadge(days: number[]): string {
@@ -176,11 +181,77 @@ const PRIORITY_PILL_MAP: Record<
   },
 };
 
-export function TasksManager({ subjects, tasks }: TasksManagerProps) {
+export function TasksManager({
+  subjects,
+  tasks,
+  timeZone,
+  initialTodayStr,
+  initialTodayMondayIdx,
+}: TasksManagerProps) {
   const router = useRouter();
   const { showToast } = useToast();
-  const todayStr = React.useMemo(() => getTodayDateString(), []);
-  const todayMondayIdx = React.useMemo(() => getTodayMondayIndex(), []);
+
+  const resolveCurrentDay = React.useCallback((): {
+    todayStr: string;
+    todayMondayIdx: number;
+  } => {
+    if (isValidTimeZone(timeZone)) {
+      const parts = getZonedDateParts(new Date(), timeZone);
+      return {
+        todayStr: parts.dateKey,
+        todayMondayIdx: parts.mondayIndex,
+      };
+    }
+    return {
+      todayStr: getTodayDateString(),
+      todayMondayIdx: getTodayMondayIndex(),
+    };
+  }, [timeZone]);
+
+  const [dayState, setDayState] = React.useState<{
+    todayStr: string;
+    todayMondayIdx: number;
+  }>(() => {
+    if (initialTodayStr && typeof initialTodayMondayIdx === "number") {
+      return {
+        todayStr: initialTodayStr,
+        todayMondayIdx: initialTodayMondayIdx,
+      };
+    }
+    return resolveCurrentDay();
+  });
+
+  const { todayStr, todayMondayIdx } = dayState;
+
+  React.useEffect(() => {
+    const syncDateIfRolledOver = () => {
+      const latest = resolveCurrentDay();
+      setDayState((prev) => {
+        if (
+          prev.todayStr === latest.todayStr &&
+          prev.todayMondayIdx === latest.todayMondayIdx
+        ) {
+          return prev;
+        }
+        router.refresh();
+        return latest;
+      });
+    };
+
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        syncDateIfRolledOver();
+      }
+    };
+
+    const intervalId = window.setInterval(syncDateIfRolledOver, 30_000);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [resolveCurrentDay, router]);
 
   // Filters
   const [statusFilter, setStatusFilter] = React.useState<TasksFilterTab>("all");
@@ -219,9 +290,15 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
 
   const permanentCount = tasks.filter((t) => isRecurringTask(t)).length;
 
-  const completedCount = tasks.filter((t) =>
-    isTaskCompletedForToday(t, todayStr),
+  const doneRecurringTodayCount = tasks.filter(
+    (t) => isRecurringTask(t) && t.lastCompletedDate === todayStr,
   ).length;
+
+  const oneTimeCompletedCount = tasks.filter(
+    (t) => !isRecurringTask(t) && t.status === "completed",
+  ).length;
+
+  const completedCount = doneRecurringTodayCount + oneTimeCompletedCount;
 
   const dueOrRoutineTodayCount = tasks.filter((t) => {
     if (isTaskCompletedForToday(t, todayStr)) return false;
@@ -468,7 +545,13 @@ export function TasksManager({ subjects, tasks }: TasksManagerProps) {
             </div>
           </div>
           <p className="mt-3 text-[11px] font-medium text-emerald-300">
-            Finished &amp; checked off today
+            {doneRecurringTodayCount > 0 && oneTimeCompletedCount > 0
+              ? `${doneRecurringTodayCount} routine${doneRecurringTodayCount === 1 ? "" : "s"} today • ${oneTimeCompletedCount} one-time`
+              : doneRecurringTodayCount > 0
+                ? `${doneRecurringTodayCount} routine${doneRecurringTodayCount === 1 ? "" : "s"} checked off today`
+                : oneTimeCompletedCount > 0
+                  ? `${oneTimeCompletedCount} one-time task${oneTimeCompletedCount === 1 ? "" : "s"} finished`
+                  : "One-time & today's routines done"}
           </p>
         </div>
       </div>

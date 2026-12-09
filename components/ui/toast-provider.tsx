@@ -35,11 +35,19 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       delete timersRef.current[id];
     }
 
+    const exitTimerKey = `${id}:exit`;
+    const existingExitTimer = timersRef.current[exitTimerKey];
+    if (existingExitTimer) {
+      clearTimeout(existingExitTimer);
+      delete timersRef.current[exitTimerKey];
+    }
+
     setToasts((prev) =>
       prev.map((item) => (item.id === id ? { ...item, closing: true } : item)),
     );
 
-    setTimeout(() => {
+    timersRef.current[exitTimerKey] = setTimeout(() => {
+      delete timersRef.current[exitTimerKey];
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, EXIT_ANIMATION_MS);
   }, []);
@@ -100,7 +108,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400 drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]" />
                 )}
 
-                <p className="min-w-0 flex-1 truncate text-xs font-medium leading-snug">
+                <p className="min-w-0 flex-1 line-clamp-2 break-words text-xs font-medium leading-snug">
                   {toast.message}
                 </p>
 

@@ -569,22 +569,8 @@ export async function deleteAccountPermanentlyAction(
   try {
     const adminClient = createAdminClient();
 
-    // Clean up child & push tables first, then parent tables
-    await Promise.all([
-      adminClient.from("push_subscriptions").delete().eq("user_id", user.id),
-      adminClient.from("user_notifications").delete().eq("user_id", user.id),
-      adminClient.from("study_sessions").delete().eq("user_id", user.id),
-      adminClient.from("exams").delete().eq("user_id", user.id),
-      adminClient.from("tasks").delete().eq("user_id", user.id),
-      adminClient.from("timetable").delete().eq("user_id", user.id),
-    ]);
-
-    await Promise.all([
-      adminClient.from("subjects").delete().eq("user_id", user.id),
-      adminClient.from("profiles").delete().eq("id", user.id),
-    ]);
-
-    // Permanently remove user from Supabase Auth
+    // Delete Auth user first so ON DELETE CASCADE removes child tables atomically.
+    // Prevents wiping user data into an orphaned account if auth deletion fails.
     const { error: deleteUserError } = await adminClient.auth.admin.deleteUser(
       user.id,
     );
@@ -598,7 +584,23 @@ export async function deleteAccountPermanentlyAction(
       };
     }
 
-    await supabase.auth.signOut();
+    // Safe fallback cleanup for legacy databases missing any CASCADE constraint
+    await Promise.allSettled([
+      adminClient.from("push_subscriptions").delete().eq("user_id", user.id),
+      adminClient.from("user_notifications").delete().eq("user_id", user.id),
+      adminClient.from("study_sessions").delete().eq("user_id", user.id),
+      adminClient.from("exams").delete().eq("user_id", user.id),
+      adminClient.from("tasks").delete().eq("user_id", user.id),
+      adminClient.from("timetable").delete().eq("user_id", user.id),
+      adminClient.from("subjects").delete().eq("user_id", user.id),
+      adminClient.from("profiles").delete().eq("id", user.id),
+    ]);
+
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // Session already invalidated on deleted auth user
+    }
 
     return {
       success: true,

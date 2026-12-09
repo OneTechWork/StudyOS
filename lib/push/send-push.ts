@@ -64,65 +64,110 @@ export async function dispatchLockScreenNotification(
 ): Promise<DispatchPushResult> {
   const supabase = input.client ?? (await createClient());
 
-  // 1. Insert into user_notifications (deduplicated per user if dedupeKey is provided)
+  const category: NotificationCategory = input.category ?? "system";
+  const targetUrl = input.url ?? "/dashboard";
+
+  // 1. Check / upsert user_notifications row (deduplicated per user if dedupeKey is provided).
+  // Track notificationId & whether Web Push was already delivered (`push_sent_at`), so
+  // users who sign in before enabling browser push still receive today's lock-screen alerts
+  // as soon as they subscribe instead of getting locked out by `skippedDuplicate`.
+  let notificationId: string | null = null;
+  let alreadyPushed = false;
+
   if (input.dedupeKey) {
-    const { data: existing, error: lookupError } = await supabase
+    const lookupResult = await supabase
       .from("user_notifications")
-      .select("id")
+      .select("id, push_sent_at")
       .eq("user_id", input.userId)
       .eq("dedupe_key", input.dedupeKey)
       .maybeSingle();
 
-    if (lookupError) {
+    // Backward compatibility if `push_sent_at` migration hasn't run yet
+    if (lookupResult.error) {
+      const legacyLookup = await supabase
+        .from("user_notifications")
+        .select("id")
+        .eq("user_id", input.userId)
+        .eq("dedupe_key", input.dedupeKey)
+        .maybeSingle();
+
+      if (legacyLookup.error) {
+        console.error(
+          "[push] Failed checking notification dedupe:",
+          legacyLookup.error.message,
+        );
+        return { sentCount: 0, error: legacyLookup.error.message };
+      }
+
+      if (legacyLookup.data) {
+        return { sentCount: 0, skippedDuplicate: true };
+      }
+    } else if (lookupResult.data) {
+      notificationId = lookupResult.data.id;
+      alreadyPushed = Boolean(lookupResult.data.push_sent_at);
+      if (alreadyPushed) {
+        return { sentCount: 0, skippedDuplicate: true };
+      }
+    }
+  }
+
+  // 2. Load active push subscriptions before deciding whether push can actually deliver
+  const vapidReady = ensureVapidConfigured();
+  let subscriptions: Array<{
+    id: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+  }> = [];
+
+  if (vapidReady) {
+    const { data: subsData, error: subsError } = await supabase
+      .from("push_subscriptions")
+      .select("id, endpoint, p256dh, auth")
+      .eq("user_id", input.userId);
+
+    if (subsError) {
       console.error(
-        "[push] Failed checking notification dedupe:",
-        lookupError.message,
+        "[push] Failed loading push subscriptions:",
+        subsError.message,
       );
-      return { sentCount: 0, error: lookupError.message };
-    }
-
-    if (existing) {
-      return { sentCount: 0, skippedDuplicate: true };
+    } else if (subsData) {
+      subscriptions = subsData;
     }
   }
 
-  const category: NotificationCategory = input.category ?? "system";
-  const targetUrl = input.url ?? "/dashboard";
+  // 3. Insert into in-app notification feed if not already present
+  if (!notificationId) {
+    const { data: insertedRow, error: insertError } = await supabase
+      .from("user_notifications")
+      .insert({
+        user_id: input.userId,
+        title: input.title,
+        body: input.body,
+        category,
+        url: targetUrl,
+        dedupe_key: input.dedupeKey ?? null,
+      })
+      .select("id")
+      .maybeSingle();
 
-  const { error: insertError } = await supabase
-    .from("user_notifications")
-    .insert({
-      user_id: input.userId,
-      title: input.title,
-      body: input.body,
-      category,
-      url: targetUrl,
-      dedupe_key: input.dedupeKey ?? null,
-    });
-
-  if (insertError) {
-    // Unique constraint hit in concurrent execution
-    if (insertError.code === "23505") {
-      return { sentCount: 0, skippedDuplicate: true };
+    if (insertError) {
+      // Unique constraint hit in concurrent execution
+      if (insertError.code === "23505") {
+        return { sentCount: 0, skippedDuplicate: true };
+      }
+      console.error(
+        "[push] Failed inserting user_notifications row:",
+        insertError.message,
+      );
+      return { sentCount: 0, error: insertError.message };
     }
-    console.error(
-      "[push] Failed inserting user_notifications row:",
-      insertError.message,
-    );
-    return { sentCount: 0, error: insertError.message };
+
+    notificationId = insertedRow?.id ?? null;
   }
 
-  // 2. Send Web Push payload to all subscribed devices (Lock Screen)
-  if (!ensureVapidConfigured()) {
-    return { sentCount: 0 };
-  }
-
-  const { data: subscriptions, error: subsError } = await supabase
-    .from("push_subscriptions")
-    .select("id, endpoint, p256dh, auth")
-    .eq("user_id", input.userId);
-
-  if (subsError || !subscriptions || subscriptions.length === 0) {
+  // 4. Send Web Push payload to all subscribed devices (Lock Screen)
+  if (!vapidReady || subscriptions.length === 0) {
     return { sentCount: 0 };
   }
 
@@ -165,6 +210,16 @@ export async function dispatchLockScreenNotification(
       }
     }),
   );
+
+  // Mark push delivery timestamp only when at least one device received the push
+  if (sentCount > 0 && notificationId) {
+    await supabase
+      .from("user_notifications")
+      .update({ push_sent_at: new Date().toISOString() })
+      .eq("id", notificationId)
+      .eq("user_id", input.userId)
+      .then(() => null, () => null);
+  }
 
   return { sentCount };
 }

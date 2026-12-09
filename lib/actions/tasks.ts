@@ -2,6 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { getServerRequestTimeZone } from "@/lib/timezone-server";
+import { getDateKeyInTimeZone } from "@/lib/date-utils";
+import { getMondayIndexFromDateKey } from "@/lib/constants/tasks";
 import type { TaskPriority, TaskStatus } from "@/types";
 
 export interface TaskMutationInput {
@@ -33,10 +36,9 @@ const ALLOWED_STATUSES: ReadonlySet<TaskStatus> = new Set([
 
 const DATE_ISO_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
-function getFallbackTodayDate(): string {
-  // Default IST fallback if clientDate is not supplied
-  const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
-  return istNow.toISOString().slice(0, 10);
+async function getServerTodayDateKey(): Promise<string> {
+  const tz = await getServerRequestTimeZone();
+  return getDateKeyInTimeZone(new Date(), tz);
 }
 
 function sanitizeRepeatDays(raw?: number[] | null): number[] | null {
@@ -56,7 +58,10 @@ function sanitizeRepeatDays(raw?: number[] | null): number[] | null {
   return uniqueValid.length > 0 ? uniqueValid : null;
 }
 
-function validateTaskInput(input: TaskMutationInput): {
+function validateTaskInput(
+  input: TaskMutationInput,
+  fallbackTodayKey: string,
+): {
   valid: boolean;
   error?: string;
   sanitized?: {
@@ -118,12 +123,18 @@ function validateTaskInput(input: TaskMutationInput): {
   const effectiveToday =
     input.clientDate && DATE_ISO_REGEX.test(input.clientDate)
       ? input.clientDate
-      : getFallbackTodayDate();
+      : fallbackTodayKey;
 
-  // Keep DB status="pending" for recurring tasks so "Clear Completed" never wipes them
+  // Keep DB status="pending" for recurring tasks so "Clear Completed" never wipes them.
+  // Also ensure converting a completed one-time task into a recurring task only marks
+  // today's date completed if today's weekday is actually included in repeatDays.
   const dbStatus: TaskStatus = isRecurring ? "pending" : requestedStatus;
+  const effectiveTodayMondayIdx = getMondayIndexFromDateKey(effectiveToday);
+  const isScheduledOnEffectiveToday = isRecurring
+    ? repeatDays.includes(effectiveTodayMondayIdx)
+    : false;
   const lastCompletedDate: string | null = isRecurring
-    ? requestedStatus === "completed"
+    ? requestedStatus === "completed" && isScheduledOnEffectiveToday
       ? effectiveToday
       : null
     : null;
@@ -146,7 +157,8 @@ function validateTaskInput(input: TaskMutationInput): {
 export async function createTaskAction(
   input: TaskMutationInput,
 ): Promise<ActionResult> {
-  const validation = validateTaskInput(input);
+  const fallbackTodayKey = await getServerTodayDateKey();
+  const validation = validateTaskInput(input, fallbackTodayKey);
   if (!validation.valid || !validation.sanitized) {
     return { success: false, error: validation.error };
   }
@@ -194,6 +206,7 @@ export async function createTaskAction(
 
   revalidatePath("/tasks");
   revalidatePath("/dashboard");
+  revalidatePath("/analytics");
   return { success: true };
 }
 
@@ -205,7 +218,8 @@ export async function updateTaskAction(
     return { success: false, error: "Invalid task identifier." };
   }
 
-  const validation = validateTaskInput(input);
+  const fallbackTodayKey = await getServerTodayDateKey();
+  const validation = validateTaskInput(input, fallbackTodayKey);
   if (!validation.valid || !validation.sanitized) {
     return { success: false, error: validation.error };
   }
@@ -254,6 +268,7 @@ export async function updateTaskAction(
 
   revalidatePath("/tasks");
   revalidatePath("/dashboard");
+  revalidatePath("/analytics");
   return { success: true };
 }
 
@@ -300,7 +315,7 @@ export async function toggleTaskStatusAction(
   const effectiveToday =
     clientDate && DATE_ISO_REGEX.test(clientDate)
       ? clientDate
-      : getFallbackTodayDate();
+      : await getServerTodayDateKey();
 
   const updatePayload = isRecurring
     ? {
@@ -327,6 +342,7 @@ export async function toggleTaskStatusAction(
 
   revalidatePath("/tasks");
   revalidatePath("/dashboard");
+  revalidatePath("/analytics");
   return { success: true };
 }
 
@@ -363,5 +379,6 @@ export async function deleteTaskAction(taskId: string): Promise<ActionResult> {
 
   revalidatePath("/tasks");
   revalidatePath("/dashboard");
+  revalidatePath("/analytics");
   return { success: true };
 }

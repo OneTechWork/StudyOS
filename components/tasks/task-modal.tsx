@@ -4,6 +4,7 @@ import * as React from "react";
 import { AlertCircle, Calendar, Loader2, Repeat } from "lucide-react";
 import type { Subject, TaskPriority, TaskStatus } from "@/types";
 import {
+  getMondayIndexFromDateKey,
   TASK_PRIORITIES,
   TASK_STATUSES,
   type StudyTask,
@@ -71,7 +72,18 @@ function formatRepeatDescription(days: number[]): string {
   return `Repeats every ${names.join(", ")}`;
 }
 
-export function TaskModal({
+export function TaskModal(props: TaskModalProps) {
+  if (!props.open) return null;
+
+  return (
+    <TaskModalInner
+      key={props.editingTask ? `edit:${props.editingTask.id}` : "__new__"}
+      {...props}
+    />
+  );
+}
+
+function TaskModalInner({
   open,
   onClose,
   subjects,
@@ -81,56 +93,52 @@ export function TaskModal({
   errorMessage = null,
   onSubmit,
 }: TaskModalProps) {
-  const [title, setTitle] = React.useState("");
-  const [subjectId, setSubjectId] = React.useState<string>("");
-  const [scheduleMode, setScheduleMode] =
-    React.useState<ScheduleMode>("one_time");
-  const [dueDate, setDueDate] = React.useState<string>("");
-  const [repeatDays, setRepeatDays] = React.useState<number[]>(MON_TO_SAT);
-  const [priority, setPriority] = React.useState<TaskPriority>("medium");
-  const [status, setStatus] = React.useState<TaskStatus>("pending");
-  const [description, setDescription] = React.useState("");
+  const initialHasRepeat = Boolean(
+    editingTask &&
+      Array.isArray(editingTask.repeatDays) &&
+      editingTask.repeatDays.length > 0,
+  );
+  const initialStatus: TaskStatus = editingTask
+    ? initialHasRepeat
+      ? editingTask.lastCompletedDate &&
+        todayStr &&
+        editingTask.lastCompletedDate === todayStr
+        ? "completed"
+        : "pending"
+      : editingTask.status
+    : "pending";
+
+  const [title, setTitle] = React.useState(editingTask?.title ?? "");
+  const [subjectId, setSubjectId] = React.useState<string>(
+    editingTask ? (editingTask.subjectId ?? "") : (subjects[0]?.id ?? ""),
+  );
+  const [scheduleMode, setScheduleMode] = React.useState<ScheduleMode>(
+    initialHasRepeat ? "recurring" : "one_time",
+  );
+  const [dueDate, setDueDate] = React.useState<string>(
+    editingTask?.dueDate ?? "",
+  );
+  const [repeatDays, setRepeatDays] = React.useState<number[]>(() =>
+    initialHasRepeat
+      ? [...(editingTask?.repeatDays ?? MON_TO_SAT)].sort((a, b) => a - b)
+      : MON_TO_SAT,
+  );
+  const [priority, setPriority] = React.useState<TaskPriority>(
+    editingTask?.priority ?? "medium",
+  );
+  const [status, setStatus] = React.useState<TaskStatus>(initialStatus);
+  const [description, setDescription] = React.useState(
+    editingTask?.description ?? "",
+  );
   const [localError, setLocalError] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    if (!open) return;
+  const effectiveTodayMondayIdx = React.useMemo(() => {
+    if (todayStr) return getMondayIndexFromDateKey(todayStr);
+    return (new Date().getDay() + 6) % 7;
+  }, [todayStr]);
 
-    setLocalError(null);
-    if (editingTask) {
-      const hasRepeat =
-        Array.isArray(editingTask.repeatDays) &&
-        editingTask.repeatDays.length > 0;
-      const effectiveStatus: TaskStatus = hasRepeat
-        ? editingTask.lastCompletedDate &&
-          todayStr &&
-          editingTask.lastCompletedDate === todayStr
-          ? "completed"
-          : "pending"
-        : editingTask.status;
-
-      setTitle(editingTask.title);
-      setSubjectId(editingTask.subjectId ?? "");
-      setScheduleMode(hasRepeat ? "recurring" : "one_time");
-      setDueDate(editingTask.dueDate ?? "");
-      setRepeatDays(
-        hasRepeat
-          ? [...(editingTask.repeatDays ?? MON_TO_SAT)].sort((a, b) => a - b)
-          : MON_TO_SAT,
-      );
-      setPriority(editingTask.priority);
-      setStatus(effectiveStatus);
-      setDescription(editingTask.description ?? "");
-    } else {
-      setTitle("");
-      setSubjectId(subjects[0]?.id ?? "");
-      setScheduleMode("one_time");
-      setDueDate("");
-      setRepeatDays(MON_TO_SAT);
-      setPriority("medium");
-      setStatus("pending");
-      setDescription("");
-    }
-  }, [open, editingTask, subjects, todayStr]);
+  const isScheduledTodayInModal =
+    scheduleMode !== "recurring" || repeatDays.includes(effectiveTodayMondayIdx);
 
   const toggleDay = (dayIndex: number) => {
     setRepeatDays((prev) => {
@@ -166,7 +174,7 @@ export function TaskModal({
       dueDate:
         scheduleMode === "one_time" && dueDate.length > 0 ? dueDate : null,
       priority,
-      status,
+      status: isScheduledTodayInModal ? status : "pending",
       repeatDays:
         scheduleMode === "recurring"
           ? [...repeatDays].sort((a, b) => a - b)
@@ -272,7 +280,16 @@ export function TaskModal({
               <button
                 type="button"
                 disabled={isSubmitting}
-                onClick={() => setScheduleMode("recurring")}
+                onClick={() => {
+                  setScheduleMode("recurring");
+                  if (
+                    editingTask &&
+                    (!editingTask.repeatDays ||
+                      editingTask.repeatDays.length === 0)
+                  ) {
+                    setStatus("pending");
+                  }
+                }}
                 className={cn(
                   "inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
                   scheduleMode === "recurring"
@@ -436,15 +453,19 @@ export function TaskModal({
               </span>
               <div className="mt-1.5 grid grid-cols-2 gap-2">
                 {TASK_STATUSES.map((option) => {
-                  const isSelected = status === option.value;
+                  const isDisabledCompleted =
+                    option.value === "completed" && !isScheduledTodayInModal;
+                  const isSelected =
+                    (isScheduledTodayInModal ? status : "pending") ===
+                    option.value;
                   return (
                     <button
                       key={option.value}
                       type="button"
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || isDisabledCompleted}
                       onClick={() => setStatus(option.value)}
                       className={cn(
-                        "h-9 rounded-xl border px-2.5 text-xs font-semibold transition-all cursor-pointer disabled:opacity-60",
+                        "h-9 rounded-xl border px-2.5 text-xs font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed",
                         isSelected
                           ? "border-violet-400/60 bg-gradient-to-r from-violet-500/25 to-purple-600/20 text-white shadow-[0_0_18px_rgba(139,92,246,0.35)]"
                           : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:border-white/20 hover:bg-white/[0.07] hover:text-white",
@@ -455,6 +476,11 @@ export function TaskModal({
                   );
                 })}
               </div>
+              {scheduleMode === "recurring" && !isScheduledTodayInModal && (
+                <p className="mt-1 text-[10.5px] text-slate-400">
+                  Off-day today — completion unlocks on scheduled days.
+                </p>
+              )}
             </div>
           )}
         </div>

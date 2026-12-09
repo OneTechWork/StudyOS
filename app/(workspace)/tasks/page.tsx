@@ -2,6 +2,8 @@ import * as React from "react";
 import { connection } from "next/server";
 import { getUserSubjects } from "@/lib/queries/subjects";
 import { getUserTasks } from "@/lib/queries/tasks";
+import { getServerRequestTimeZone } from "@/lib/timezone-server";
+import { getZonedDateParts } from "@/lib/date-utils";
 import { TasksManager } from "@/components/tasks/tasks-manager";
 
 function TasksFallback() {
@@ -69,12 +71,23 @@ function TasksFallback() {
 async function TasksContent() {
   await connection();
 
-  const [subjects, tasks] = await Promise.all([
+  const [subjects, tasks, timeZone] = await Promise.all([
     getUserSubjects(),
     getUserTasks(),
+    getServerRequestTimeZone(),
   ]);
 
-  return <TasksManager subjects={subjects} tasks={tasks} />;
+  const zonedNow = getZonedDateParts(new Date(), timeZone);
+
+  return (
+    <TasksManager
+      subjects={subjects}
+      tasks={tasks}
+      timeZone={timeZone}
+      initialTodayStr={zonedNow.dateKey}
+      initialTodayMondayIdx={zonedNow.mondayIndex}
+    />
+  );
 }
 
 export default function TasksPage() {

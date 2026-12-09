@@ -25,11 +25,85 @@ ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS timezone TEXT;
 
 -- ============================================================================
--- 2. EXTEND EXAMS TABLE
+-- 2. EXTEND EXAMS, TASKS & TIMETABLE TABLES
 -- ============================================================================
 
 ALTER TABLE public.exams
   ADD COLUMN IF NOT EXISTS readiness_percent INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE public.tasks
+  ADD COLUMN IF NOT EXISTS repeat_days SMALLINT[] DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS last_completed_date TEXT DEFAULT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_tasks_user_recurring
+  ON public.tasks(user_id)
+  WHERE repeat_days IS NOT NULL;
+
+ALTER TABLE public.timetable
+  ADD COLUMN IF NOT EXISTS batch_id UUID DEFAULT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_timetable_user_batch
+  ON public.timetable(user_id, batch_id)
+  WHERE batch_id IS NOT NULL;
+
+-- ============================================================================
+-- 2B. ENSURE ON DELETE CASCADE ON ALL USER-OWNED TABLES -> auth.users(id)
+-- ============================================================================
+
+DO $$
+DECLARE
+  target RECORD;
+  fk_rec RECORD;
+  has_cascade BOOLEAN;
+BEGIN
+  FOR target IN
+    SELECT * FROM (VALUES
+      ('profiles', 'id'),
+      ('subjects', 'user_id'),
+      ('tasks', 'user_id'),
+      ('exams', 'user_id'),
+      ('timetable', 'user_id'),
+      ('study_sessions', 'user_id'),
+      ('user_notifications', 'user_id'),
+      ('push_subscriptions', 'user_id')
+    ) AS t(tbl_name, col_name)
+  LOOP
+    has_cascade := false;
+
+    FOR fk_rec IN
+      SELECT c.conname, c.confdeltype
+      FROM pg_constraint c
+      JOIN pg_class rel ON rel.oid = c.conrelid
+      JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+      JOIN pg_attribute a ON a.attrelid = rel.oid AND a.attnum = c.conkey[1]
+      WHERE ns.nspname = 'public'
+        AND rel.relname = target.tbl_name
+        AND c.contype = 'f'
+        AND array_length(c.conkey, 1) = 1
+        AND a.attname = target.col_name
+        AND c.confrelid = 'auth.users'::regclass
+    LOOP
+      IF fk_rec.confdeltype = 'c' THEN
+        has_cascade := true;
+      ELSE
+        EXECUTE format(
+          'ALTER TABLE public.%I DROP CONSTRAINT IF EXISTS %I',
+          target.tbl_name,
+          fk_rec.conname
+        );
+      END IF;
+    END LOOP;
+
+    IF NOT has_cascade THEN
+      EXECUTE format(
+        'ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (%I) REFERENCES auth.users(id) ON DELETE CASCADE',
+        target.tbl_name,
+        target.tbl_name || '_' || target.col_name || '_auth_fkey',
+        target.col_name
+      );
+    END IF;
+  END LOOP;
+END $$;
 
 -- ============================================================================
 -- 3. USER NOTIFICATIONS TABLE (Per-user dedupe_key isolation)
@@ -44,8 +118,12 @@ CREATE TABLE IF NOT EXISTS public.user_notifications (
   url TEXT NOT NULL DEFAULT '/dashboard',
   dedupe_key TEXT,
   is_read BOOLEAN NOT NULL DEFAULT false,
+  push_sent_at TIMESTAMPTZ DEFAULT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.user_notifications
+  ADD COLUMN IF NOT EXISTS push_sent_at TIMESTAMPTZ DEFAULT NULL;
 
 -- Normalize any legacy 'general' rows to 'system'
 UPDATE public.user_notifications

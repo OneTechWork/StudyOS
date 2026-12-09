@@ -19,6 +19,10 @@ import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast-provider";
 import { createTaskAction } from "@/lib/actions/tasks";
 import { getDateKeyInTimeZone } from "@/lib/date-utils";
+import {
+  getMondayIndexFromDateKey,
+  isTaskScheduledOnDay,
+} from "@/lib/constants/tasks";
 import type { WorkspaceAnalyticsData } from "@/lib/queries/analytics";
 import type { SubjectColor } from "@/types";
 import { cn } from "@/lib/utils";
@@ -116,13 +120,24 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
     }
 
     // 2. Score Pending Priority Tasks
-    const todayStr = getDateKeyInTimeZone(new Date());
+    const todayStr = getDateKeyInTimeZone(new Date(), data.timeZone);
+    const todayMondayIdx = getMondayIndexFromDateKey(todayStr);
     for (const task of data.priorityTasks) {
+      if (task.isRecurring) {
+        if (task.lastCompletedDate === todayStr) continue;
+        if (!isTaskScheduledOnDay(task.repeatDays, todayMondayIdx)) continue;
+      } else if (task.status === "completed") {
+        continue;
+      }
+
       let score =
         task.priority === "high" ? 115 : task.priority === "medium" ? 85 : 60;
       let tag = `${task.priority.toUpperCase()} Priority`;
 
-      if (task.dueDate) {
+      if (task.isRecurring) {
+        score += 40;
+        tag = "Routine Today";
+      } else if (task.dueDate) {
         if (task.dueDate < todayStr) {
           score += 55;
           tag = "Overdue";
@@ -136,8 +151,10 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
         type: "task",
         title: task.title,
         subtitle: task.subjectName
-          ? `${task.subjectName} Assignment`
-          : "Action Item",
+          ? `${task.subjectName} ${task.isRecurring ? "Routine" : "Assignment"}`
+          : task.isRecurring
+            ? "Daily Routine"
+            : "Action Item",
         reasonTag: tag,
         durationMinutes: task.priority === "high" ? 45 : 35,
         subjectId: task.subjectId,
@@ -287,6 +304,7 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
     data.upcomingExams,
     data.priorityTasks,
     data.subjectBreakdown,
+    data.timeZone,
     shuffleSeed,
   ]);
 
@@ -304,7 +322,7 @@ export function SmartPlanModal({ open, onClose, data }: SmartPlanModalProps) {
     if (isSyncingTasks || studyBlocksOnly.length === 0) return;
 
     setIsSyncingTasks(true);
-    const todayStr = getDateKeyInTimeZone(new Date());
+    const todayStr = getDateKeyInTimeZone(new Date(), data.timeZone);
     const existingNormalized = new Set(
       data.priorityTasks.map((t) => t.title.trim().toLowerCase()),
     );

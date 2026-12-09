@@ -2,6 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { getServerRequestTimeZone } from "@/lib/timezone-server";
+import {
+  addDaysToDateKey,
+  getDateKeyInTimeZone,
+  getStartOfDayUTCISO,
+  isValidTimeZone,
+  resolveSafeTimeZone,
+} from "@/lib/date-utils";
 import { dispatchLockScreenNotification } from "@/lib/push/send-push";
 
 export interface LogStudySessionInput {
@@ -10,11 +18,75 @@ export interface LogStudySessionInput {
   startedAt?: string;
   source?: "timer" | "manual";
   notify?: boolean;
+  timeZone?: string | null;
 }
 
 export interface ActionResult {
   success: boolean;
   error?: string;
+}
+
+interface SessionDayChunk {
+  started_at: string;
+  duration_minutes: number;
+}
+
+function splitSessionAcrossMidnights(
+  startMs: number,
+  totalDurationMinutes: number,
+  timeZone: string,
+): SessionDayChunk[] {
+  const chunks: SessionDayChunk[] = [];
+  let cursorMs = startMs;
+  let remainingMins = totalDurationMinutes;
+
+  while (remainingMins > 0 && chunks.length < 7) {
+    const cursorDayKey = getDateKeyInTimeZone(new Date(cursorMs), timeZone);
+    const nextDayKey = addDaysToDateKey(cursorDayKey, 1);
+    const nextMidnightISO = getStartOfDayUTCISO(nextDayKey, timeZone);
+    const nextMidnightMs = new Date(nextMidnightISO).getTime();
+
+    if (Number.isNaN(nextMidnightMs) || nextMidnightMs <= cursorMs) {
+      chunks.push({
+        started_at: new Date(cursorMs).toISOString(),
+        duration_minutes: remainingMins,
+      });
+      break;
+    }
+
+    const minsUntilMidnight = Math.max(
+      0,
+      Math.round((nextMidnightMs - cursorMs) / 60_000),
+    );
+
+    if (remainingMins <= minsUntilMidnight) {
+      chunks.push({
+        started_at: new Date(cursorMs).toISOString(),
+        duration_minutes: remainingMins,
+      });
+      remainingMins = 0;
+      break;
+    }
+
+    if (minsUntilMidnight >= 1) {
+      chunks.push({
+        started_at: new Date(cursorMs).toISOString(),
+        duration_minutes: minsUntilMidnight,
+      });
+      remainingMins -= minsUntilMidnight;
+    }
+
+    cursorMs = nextMidnightMs;
+  }
+
+  if (remainingMins > 0) {
+    chunks.push({
+      started_at: new Date(cursorMs).toISOString(),
+      duration_minutes: remainingMins,
+    });
+  }
+
+  return chunks;
 }
 
 export async function logStudySessionAction(
@@ -33,13 +105,27 @@ export async function logStudySessionAction(
       ? input.subjectId.trim()
       : null;
 
-  let startedAtISO = new Date().toISOString();
+  const cookieTz = await getServerRequestTimeZone().catch(() => "UTC");
+  const safeTimeZone = resolveSafeTimeZone(
+    isValidTimeZone(input.timeZone) ? input.timeZone : cookieTz,
+  );
+
+  let startMs = Date.now();
   if (input.startedAt) {
     const parsed = new Date(input.startedAt);
     if (!Number.isNaN(parsed.getTime())) {
-      startedAtISO = parsed.toISOString();
+      startMs = parsed.getTime();
     }
+  } else if (input.source === "manual") {
+    // Offline manual study happened ending now, so cross-midnight logs split across days accurately
+    startMs = Date.now() - duration * 60_000;
   }
+
+  const sessionChunks = splitSessionAcrossMidnights(
+    startMs,
+    duration,
+    safeTimeZone,
+  );
 
   const supabase = await createClient();
   const {
@@ -72,12 +158,14 @@ export async function logStudySessionAction(
     subjectName = ownedSubject.name;
   }
 
-  const { error } = await supabase.from("study_sessions").insert({
-    user_id: user.id,
-    subject_id: subjectId,
-    duration_minutes: duration,
-    started_at: startedAtISO,
-  });
+  const { error } = await supabase.from("study_sessions").insert(
+    sessionChunks.map((chunk) => ({
+      user_id: user.id,
+      subject_id: subjectId,
+      duration_minutes: chunk.duration_minutes,
+      started_at: chunk.started_at,
+    })),
+  );
 
   if (error) {
     return {

@@ -8,6 +8,12 @@ import {
   hasAdminClientConfig,
 } from "@/lib/supabase/admin";
 import { getServerRequestTimeZone } from "@/lib/timezone-server";
+import { getZonedDateParts } from "@/lib/date-utils";
+import {
+  isRecurringTaskRow,
+  isTaskCompletedOnDate,
+  isTaskScheduledOnDay,
+} from "@/lib/constants/tasks";
 import { syncSmartRemindersForUser } from "@/lib/push/sync-reminders";
 import { AppShell } from "@/components/layout/app-shell";
 import type {
@@ -198,7 +204,7 @@ async function AuthenticatedWorkspace({
         .order("name", { ascending: true }),
       supabase
         .from("tasks")
-        .select("id, title, status, priority")
+        .select("id, title, status, priority, due_date, repeat_days, last_completed_date")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
         .limit(40),
@@ -240,6 +246,11 @@ async function AuthenticatedWorkspace({
     ),
   };
 
+  const { dateKey: todayKey, mondayIndex: todayMondayIdx } = getZonedDateParts(
+    new Date(),
+    timeZone,
+  );
+
   const searchItems: GlobalSearchItem[] = [
     ...(subjectsRes.data ?? []).map((s) => ({
       id: s.id,
@@ -248,13 +259,36 @@ async function AuthenticatedWorkspace({
       type: "Subject" as const,
       href: "/subjects",
     })),
-    ...(tasksRes.data ?? []).map((t) => ({
-      id: t.id,
-      title: t.title,
-      subtitle: `${t.priority.toUpperCase()} • ${t.status}`,
-      type: "Task" as const,
-      href: "/tasks",
-    })),
+    ...(tasksRes.data ?? []).map((t) => {
+      const recurring = isRecurringTaskRow(t.repeat_days);
+      const doneToday = isTaskCompletedOnDate(
+        {
+          status: t.status,
+          repeatDays: t.repeat_days,
+          lastCompletedDate: t.last_completed_date,
+        },
+        todayKey,
+      );
+      const scheduledToday = isTaskScheduledOnDay(
+        t.repeat_days,
+        todayMondayIdx,
+      );
+      const statusLabel = recurring
+        ? doneToday
+          ? "Done today"
+          : scheduledToday
+            ? "Routine today"
+            : "Routine (off-day)"
+        : t.status;
+
+      return {
+        id: t.id,
+        title: t.title,
+        subtitle: `${t.priority.toUpperCase()} • ${statusLabel}`,
+        type: "Task" as const,
+        href: "/tasks",
+      };
+    }),
     ...(examsRes.data ?? []).map((e) => ({
       id: e.id,
       title: e.title,

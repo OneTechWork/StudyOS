@@ -6,6 +6,7 @@ export interface TimetablePeriod {
   endTime: string; // HH:MM (24-hour)
   topic: string;
   room: string;
+  batchId?: string | null;
 }
 
 export const DAYS_OF_WEEK: ReadonlyArray<{

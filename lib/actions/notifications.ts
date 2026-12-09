@@ -9,6 +9,7 @@ import {
   dispatchLockScreenNotification,
   isWebPushConfigured,
 } from "@/lib/push/send-push";
+import { syncSmartRemindersForUser } from "@/lib/push/sync-reminders";
 
 export interface PushSubscriptionPayload {
   endpoint: string;
@@ -96,6 +97,13 @@ export async function savePushSubscriptionAction(
         url: "/dashboard",
         tag: `studyos-welcome-${user.id}`,
       });
+
+      // Immediately push any pending today reminders that existed in the feed
+      // before the user enabled browser push on this device.
+      await syncSmartRemindersForUser(user.id, {
+        client: writerClient,
+        timeZone: safeTimezone,
+      }).catch(() => null);
     } catch {
       // Non-fatal: subscription is persisted even if immediate welcome push fails
     }

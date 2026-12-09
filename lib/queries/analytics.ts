@@ -7,6 +7,11 @@ import {
   getDaysDifferenceFromKeys,
   getStartOfWeekInfo,
 } from "@/lib/date-utils";
+import {
+  isRecurringTaskRow,
+  isTaskCompletedOnDate,
+  isTaskScheduledOnDay,
+} from "@/lib/constants/tasks";
 import type { Subject, SubjectColor, TaskPriority, TaskStatus } from "@/types";
 import type {
   ExamRow,
@@ -57,6 +62,9 @@ export interface DashboardTaskItem {
   dueDate: string | null;
   priority: TaskPriority;
   status: TaskStatus;
+  isRecurring: boolean;
+  repeatDays: number[] | null;
+  lastCompletedDate: string | null;
   subjectName: string | null;
   subjectColor: SubjectColor | null;
 }
@@ -75,6 +83,7 @@ export interface DashboardExamItem {
 }
 
 export interface WorkspaceAnalyticsData {
+  timeZone: string;
   studentName: string;
   className: string;
   dailyGoalHours: number;
@@ -223,6 +232,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
 
   if (!user) {
     return {
+      timeZone,
       studentName: "Student",
       className: "",
       dailyGoalHours: 5,
@@ -284,7 +294,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
     supabase
       .from("tasks")
       .select(
-        "id, user_id, subject_id, title, description, due_date, priority, status, created_at, updated_at",
+        "id, user_id, subject_id, title, description, due_date, priority, status, repeat_days, last_completed_date, created_at, updated_at",
       )
       .eq("user_id", user.id)
       .order("due_date", { ascending: true, nullsFirst: false })
@@ -444,7 +454,10 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
     };
   });
 
-  // Tasks Metrics & Priority List
+  // Tasks Metrics & Priority List (recurring tasks evaluated in user's timezone)
+  if (tasksRes.error) {
+    console.error("[analytics] Failed to load tasks:", tasksRes.error.message);
+  }
   const taskRows = (tasksRes.data ?? []) as TaskRow[];
   let pendingTasksCount = 0;
   let completedTasksCount = 0;
@@ -455,7 +468,18 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
   const completedTasksBySubject = new Map<string, number>();
 
   for (const t of taskRows) {
-    if (t.status === "completed") {
+    const recurring = isRecurringTaskRow(t.repeat_days);
+    const doneToday = isTaskCompletedOnDate(
+      {
+        status: t.status,
+        repeatDays: t.repeat_days,
+        lastCompletedDate: t.last_completed_date,
+      },
+      todayKey,
+    );
+    const scheduledToday = isTaskScheduledOnDay(t.repeat_days, todayMondayIdx);
+
+    if (doneToday) {
       completedTasksCount += 1;
       if (t.subject_id) {
         completedTasksBySubject.set(
@@ -463,12 +487,12 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
           (completedTasksBySubject.get(t.subject_id) ?? 0) + 1,
         );
       }
-    } else {
+    } else if (!recurring || scheduledToday) {
       pendingTasksCount += 1;
       if (t.priority === "high") {
         highPriorityPendingCount += 1;
       }
-      if (t.due_date && t.due_date < todayKey) {
+      if (!recurring && t.due_date && t.due_date < todayKey) {
         overdueTasksCount += 1;
       }
       if (t.subject_id) {
@@ -487,13 +511,35 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
   };
 
   const priorityTasks: DashboardTaskItem[] = taskRows
-    .filter((t) => t.status !== "completed")
-    .sort((a, b) => {
-      if (a.due_date && b.due_date && a.due_date !== b.due_date) {
-        return a.due_date.localeCompare(b.due_date);
+    .filter((t) => {
+      const recurring = isRecurringTaskRow(t.repeat_days);
+      const doneToday = isTaskCompletedOnDate(
+        {
+          status: t.status,
+          repeatDays: t.repeat_days,
+          lastCompletedDate: t.last_completed_date,
+        },
+        todayKey,
+      );
+      if (doneToday) return false;
+      if (recurring && !isTaskScheduledOnDay(t.repeat_days, todayMondayIdx)) {
+        return false;
       }
-      if (a.due_date && !b.due_date) return -1;
-      if (!a.due_date && b.due_date) return 1;
+      return true;
+    })
+    .sort((a, b) => {
+      const aEffectiveDue = isRecurringTaskRow(a.repeat_days)
+        ? todayKey
+        : a.due_date;
+      const bEffectiveDue = isRecurringTaskRow(b.repeat_days)
+        ? todayKey
+        : b.due_date;
+
+      if (aEffectiveDue && bEffectiveDue && aEffectiveDue !== bEffectiveDue) {
+        return aEffectiveDue.localeCompare(bEffectiveDue);
+      }
+      if (aEffectiveDue && !bEffectiveDue) return -1;
+      if (!aEffectiveDue && bEffectiveDue) return 1;
       const pA = priorityRank[a.priority] ?? 1;
       const pB = priorityRank[b.priority] ?? 1;
       return pA - pB;
@@ -508,6 +554,9 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
         dueDate: t.due_date,
         priority: t.priority,
         status: t.status,
+        isRecurring: isRecurringTaskRow(t.repeat_days),
+        repeatDays: Array.isArray(t.repeat_days) ? t.repeat_days : null,
+        lastCompletedDate: t.last_completed_date ?? null,
         subjectName: subj?.name ?? null,
         subjectColor: subj?.color ?? null,
       };
@@ -562,7 +611,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
     const totalLoggedHours = Math.round((allMins / 60) * 10) / 10;
     const completionPercent =
       target > 0
-        ? Math.min(100, Math.round((loggedHoursThisWeek / target) * 100))
+        ? Math.min(100, Math.round((weekMins / (target * 60)) * 100))
         : 0;
 
     return {
@@ -581,6 +630,7 @@ export async function getWorkspaceAnalyticsData(): Promise<WorkspaceAnalyticsDat
   });
 
   return {
+    timeZone,
     studentName,
     className,
     dailyGoalHours,
