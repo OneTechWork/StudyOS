@@ -25,8 +25,8 @@ self.addEventListener("push", (event) => {
 
   const options = {
     body: payload.body,
-    icon: "/api/pwa-icon?size=192",
-    badge: "/api/pwa-icon?size=192",
+    icon: "/icons/icon-192.png",
+    badge: "/icons/icon-96.png",
     tag: payload.tag,
     renotify: true,
     requireInteraction: true,

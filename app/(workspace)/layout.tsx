@@ -1,4 +1,5 @@
 import * as React from "react";
+import Image from "next/image";
 import { redirect } from "next/navigation";
 import { after, connection } from "next/server";
 import type { SubjectColor } from "@/types";
@@ -85,34 +86,16 @@ function WorkspaceFallback() {
               aria-hidden="true"
               className="absolute inset-0 animate-spin rounded-full border-2 border-violet-400/20 border-t-violet-400 border-r-cyan-400"
             />
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-violet-300/35 bg-gradient-to-br from-violet-600/35 to-indigo-600/35 shadow-[0_0_24px_rgba(139,92,246,0.45)]">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                className="h-5 w-5 text-violet-200"
-                aria-hidden="true"
-              >
-                <path
-                  d="M12 3L20 7.5L12 12L4 7.5L12 3Z"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M4 12L12 16.5L20 12"
-                  stroke="#67e8f9"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M4 16.5L12 21L20 16.5"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+            <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-2xl border border-violet-300/35 bg-gradient-to-br from-violet-600/35 to-indigo-600/35 shadow-[0_0_24px_rgba(139,92,246,0.45)]">
+              <Image
+                src="/icons/icon-96.png"
+                alt="StudyOS"
+                width={44}
+                height={44}
+                priority
+                unoptimized
+                className="h-full w-full scale-[1.22] object-cover"
+              />
             </div>
           </div>
 

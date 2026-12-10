@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -134,21 +135,16 @@ export function Sidebar({
           aria-label="StudyOS Overview"
           className="group flex min-w-0 items-center gap-3 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
         >
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-violet-300/40 bg-gradient-to-br from-violet-500 via-purple-600 to-fuchsia-600 text-white shadow-[0_0_26px_rgba(139,92,246,0.65),inset_0_1px_1px_rgba(255,255,255,0.4)] transition-transform duration-200 group-hover:scale-105">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              className="h-5 w-5"
-              stroke="currentColor"
-              strokeWidth="2.3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-              <path d="M9 7h6" />
-              <path d="M9 11h4" />
-            </svg>
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-violet-300/40 bg-gradient-to-br from-violet-500 via-purple-600 to-fuchsia-600 shadow-[0_0_26px_rgba(139,92,246,0.65),inset_0_1px_1px_rgba(255,255,255,0.4)] transition-transform duration-200 group-hover:scale-105">
+            <Image
+              src="/icons/icon-96.png"
+              alt="StudyOS"
+              width={44}
+              height={44}
+              priority
+              unoptimized
+              className="h-full w-full scale-[1.22] object-cover"
+            />
           </div>
 
           {!collapsed && (

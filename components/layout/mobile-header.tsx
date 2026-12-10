@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -92,22 +93,17 @@ export function MobileHeader({ user, searchItems }: MobileHeaderProps) {
             <Link
               href="/dashboard"
               aria-label="StudyOS Home"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-violet-300/45 bg-gradient-to-br from-violet-600 via-purple-600 to-fuchsia-600 text-white shadow-[0_0_20px_rgba(139,92,246,0.55),inset_0_1px_1px_rgba(255,255,255,0.35)] active:scale-95 transition-transform"
+              className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-violet-300/45 bg-gradient-to-br from-violet-600 via-purple-600 to-fuchsia-600 shadow-[0_0_20px_rgba(139,92,246,0.55),inset_0_1px_1px_rgba(255,255,255,0.35)] active:scale-95 transition-transform"
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                className="h-4.5 w-4.5"
-                stroke="currentColor"
-                strokeWidth="2.3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-                <path d="M9 7h6" />
-                <path d="M9 11h4" />
-              </svg>
+              <Image
+                src="/icons/icon-96.png"
+                alt="StudyOS"
+                width={40}
+                height={40}
+                priority
+                unoptimized
+                className="h-full w-full scale-[1.22] object-cover"
+              />
             </Link>
 
             <div className="min-w-0">
